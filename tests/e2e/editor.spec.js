@@ -27,6 +27,25 @@ async function slashInsert( page, title ) {
 		.click();
 }
 
+/** WordPress major.minor of the cell under test (CAB_CELL, set by run.mjs). */
+function cellWp() {
+	const m = /^wp(\d)(\d+)-/.exec( process.env.CAB_CELL || '' );
+	if ( ! m ) {
+		throw new Error( `Unknown cell: ${ process.env.CAB_CELL }` );
+	}
+	return Number( `${ m[ 1 ] }.${ m[ 2 ] }` );
+}
+
+/** Resolves after the page has rendered the next frame. */
+function nextFrame( page ) {
+	return page.evaluate(
+		() =>
+			new Promise( ( resolve ) =>
+				requestAnimationFrame( () => requestAnimationFrame( resolve ) )
+			)
+	);
+}
+
 /** Whether `name` may be inserted directly into the area. */
 async function canInsert( page, areaId, name ) {
 	return page.evaluate(
@@ -226,10 +245,17 @@ test.describe( 'post editor, template preview', () => {
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } typed` );
 		const typed = await meta();
 
+		// Wait for the editor, not just the record: the block editor swaps in
+		// the undone/redone inner blocks a render later, with new client IDs,
+		// and a click before that lands on a block about to be replaced.
 		await undo.click();
 		await expect.poll( meta ).toBe( original );
+		await expect.poll( inner ).toContain( wp.token( 'inner' ) );
 		await redo.click();
 		await expect.poll( meta ).toBe( typed );
+		await expect
+			.poll( inner )
+			.toContain( `${ wp.token( 'inner' ) } typed` );
 
 		// Insert, undo, redo.
 		await editor.canvas.getByText( wp.token( 'heading' ) ).click();
@@ -260,35 +286,41 @@ test.describe( 'post editor, template preview', () => {
 		editor,
 		wp,
 	} ) => {
+		// Core re-mints controlled inner blocks on every external change, so
+		// the caret survives an undo only when core restores the selection
+		// stored with the edit. 6.7's useBlockSync has no such restore.
+		test.fail(
+			cellWp() < 7.1,
+			'core < 7.1: undo in a Content Area loses the caret (no fix possible in the plugin)'
+		);
 		const { post } = await postWithArea( wp );
 		await openWithTemplate( admin, page, post.id );
 		const meta = () =>
 			editedMeta( page, post.id, 'post', 'extra_content_area' );
 		const original = await meta();
-		const ids = async () =>
-			( await contentAreas( page ) )[ 0 ].inner.map(
-				( b ) => b.clientId
-			);
-		const before = await ids();
+		const firstInner = async () =>
+			( await contentAreas( page ) )[ 0 ].inner[ 0 ];
 
 		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
 		await page.keyboard.press( 'End' );
 		await page.keyboard.type( ' one' );
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } one` );
+		// Let the area render the edit before undoing it. Undoing within the
+		// same frame hands the block editor the value it already holds, and it
+		// does not re-sync; no person can press keys that fast.
+		await nextFrame( page );
 
 		await page.keyboard.press( 'ControlOrMeta+z' );
 		await expect.poll( meta ).toBe( original );
 		await expect
-			.poll(
-				async () =>
-					( await contentAreas( page ) )[ 0 ].inner[ 0 ].content
-			)
+			.poll( async () => ( await firstInner() ).content )
 			.toBe( wp.token( 'inner' ) );
-		// The undone blocks are the original ones, not a re-parse with new
-		// client IDs (which dropped the caret: typing went nowhere, and Enter
-		// threw in core's keydown handler).
-		await expect.poll( ids ).toEqual( before );
-		expect( ( await selectedBlock( page ) )?.clientId ).toBe( before[ 0 ] );
+		// The caret is back in the reverted block. With a re-parse (1.0.x) the
+		// selection pointed at a deleted block: typing went nowhere and Enter
+		// threw in core's keydown handler.
+		await expect
+			.poll( async () => ( await selectedBlock( page ) )?.clientId )
+			.toBe( ( await firstInner() ).clientId );
 
 		await page.keyboard.type( ' two' );
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } two` );
