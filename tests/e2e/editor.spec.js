@@ -254,6 +254,46 @@ test.describe( 'post editor, template preview', () => {
 		await expect.poll( inner ).toContain( wp.token( 'heading' ) );
 	} );
 
+	test( 'after undo the caret stays in the area and typing still edits the meta', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const original = await meta();
+		const ids = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map(
+				( b ) => b.clientId
+			);
+		const before = await ids();
+
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' one' );
+		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } one` );
+
+		await page.keyboard.press( 'ControlOrMeta+z' );
+		await expect.poll( meta ).toBe( original );
+		await expect
+			.poll(
+				async () =>
+					( await contentAreas( page ) )[ 0 ].inner[ 0 ].content
+			)
+			.toBe( wp.token( 'inner' ) );
+		// The undone blocks are the original ones, not a re-parse with new
+		// client IDs (which dropped the caret: typing went nowhere, and Enter
+		// threw in core's keydown handler).
+		await expect.poll( ids ).toEqual( before );
+		expect( ( await selectedBlock( page ) )?.clientId ).toBe( before[ 0 ] );
+
+		await page.keyboard.type( ' two' );
+		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } two` );
+	} );
+
 	test( 'an empty area shows the default paragraph', async ( {
 		admin,
 		page,
