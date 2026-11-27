@@ -145,12 +145,16 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );
 
-	// Clear local blocks when content is successfully saved
+	// Hand over from the local copy to the entity record only once the record
+	// holds these exact blocks. Clearing as soon as it held *any* blocks let the
+	// controlled value fall back to the previous keystroke's blocks for a
+	// render; the block editor took that as an external change and replaced
+	// the inner blocks, losing the keystroke and the selection.
 	useEffect( () => {
-		if ( editedRecord?.[ BLOCKS_KEY ] && localBlocks ) {
+		if ( localBlocks && storedBlocks === localBlocks ) {
 			setLocalBlocks( null );
 		}
-	}, [ editedRecord, BLOCKS_KEY, localBlocks ] );
+	}, [ storedBlocks, localBlocks ] );
 
 	const onChange = useCallback(
 		( newBlocks ) => {
