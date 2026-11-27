@@ -12,7 +12,12 @@ function count( haystack, needle ) {
 
 /** GET a URL as an anonymous visitor; returns { status, html }. */
 async function visit( playwright, baseURL, url ) {
-	const ctx = await playwright.request.newContext( { baseURL } );
+	// An explicit empty state: the config's admin storageState would otherwise
+	// be inherited, and the "visitor" would be logged in.
+	const ctx = await playwright.request.newContext( {
+		baseURL,
+		storageState: { cookies: [], origins: [] },
+	} );
 	try {
 		const res = await ctx.get( url );
 		return { status: res.status(), html: await res.text() };
@@ -220,5 +225,144 @@ test.describe( 'the main query around a Query Loop', () => {
 		expect( html ).toContain(
 			`data-cab-filter="post:${ post.id };key:extra_content_area;raw:blocks;block:iansvo/content-area;loop:in"`
 		);
+	} );
+} );
+
+/**
+ * A singular post whose template brackets each area with sentinel paragraphs,
+ * so the test can read exactly what the area rendered (and nothing else).
+ */
+async function bracketed( wp, { meta, areas, ...extra } ) {
+	const before = wp.token( 'before' );
+	const after = wp.token( 'after' );
+	const template = await wp.template(
+		[
+			'<!-- wp:post-content /-->',
+			paragraph( before ),
+			...( areas || [ cabMarkup() ] ),
+			paragraph( after ),
+		].join( '\n' )
+	);
+	const post = await wp.post( {
+		content: paragraph( wp.token( 'main' ) ),
+		meta,
+		template: template.slug,
+		...extra,
+	} );
+	const fragment = ( html ) => {
+		const start = html.indexOf( `${ before }</p>` );
+		const end = html.search( new RegExp( `<p[^>]*>${ after }` ) );
+		expect( start, 'opening sentinel rendered' ).toBeGreaterThan( -1 );
+		expect( end, 'closing sentinel rendered' ).toBeGreaterThan( start );
+		return html.slice( start + before.length + 4, end );
+	};
+	return { post, fragment };
+}
+
+/**
+ * Static block markup with its delimiters removed and whitespace collapsed.
+ * WP 7.2 adds `wp-block-paragraph` to rendered paragraphs; that is core's
+ * output, not the area's, so it is normalised away.
+ */
+function staticHtml( markup ) {
+	return markup
+		.replace( /<!--[\s\S]*?-->/g, '' )
+		.replace( / class="wp-block-paragraph"/g, '' )
+		.replace( />\s+</g, '><' )
+		.trim();
+}
+
+test.describe( 'front end', () => {
+	test( 'the area renders the saved meta, and only that, with no wrapper', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		const markup = [
+			`<!-- wp:heading -->\n<h2 class="wp-block-heading">${ wp.token(
+				'heading'
+			) }</h2>\n<!-- /wp:heading -->`,
+			paragraph( wp.token( 'para' ) ),
+			`<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>${ wp.token(
+				'item'
+			) }</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->`,
+		].join( '\n\n' );
+		const { post, fragment } = await bracketed( wp, {
+			meta: { extra_content_area: markup },
+		} );
+		const { status, html } = await visit( playwright, baseURL, post.link );
+		expect( status ).toBe( 200 );
+		expect( staticHtml( fragment( html ) ) ).toBe( staticHtml( markup ) );
+		expect( count( html, wp.token( 'para' ) ) ).toBe( 1 );
+	} );
+
+	test( 'a custom meta key renders that key, not the default one', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		const { post, fragment } = await bracketed( wp, {
+			areas: [ cabMarkup( { metaKey: 'cab_e2e_second' } ) ],
+			meta: {
+				extra_content_area: paragraph( wp.token( 'default' ) ),
+				cab_e2e_second: paragraph( wp.token( 'custom' ) ),
+			},
+		} );
+		const { html } = await visit( playwright, baseURL, post.link );
+		expect( staticHtml( fragment( html ) ) ).toBe(
+			`<p>${ wp.token( 'custom' ) }</p>`
+		);
+		expect( html ).not.toContain( wp.token( 'default' ) );
+	} );
+
+	test( 'empty meta renders nothing at all', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		const { post, fragment } = await bracketed( wp, { meta: {} } );
+		const { html } = await visit( playwright, baseURL, post.link );
+		expect( fragment( html ).trim() ).toBe( '' );
+	} );
+
+	test( 'content_area_block_content receives the documented arguments and its result is printed', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		const { post, fragment } = await bracketed( wp, {
+			meta: {
+				extra_content_area: paragraph( wp.token( 'filtered' ) ),
+				_cab_e2e_filter: '1',
+			},
+		} );
+		const { html } = await visit( playwright, baseURL, post.link );
+		expect( staticHtml( fragment( html ) ) ).toBe(
+			`<div data-cab-filter="post:${
+				post.id
+			};key:extra_content_area;raw:blocks;block:iansvo/content-area;loop:in"><p>${ wp.token(
+				'filtered'
+			) }</p></div>`
+		);
+	} );
+
+	// OPEN (reported, not fixed in this release): render() never checks
+	// post_password_required(), so the area's meta is shown to a visitor who
+	// sees only the password form for the post itself. Expected to fail until
+	// Ian decides; once fixed, Playwright flags it and this annotation goes.
+	test( 'a password-protected post does not show its area to a visitor without the password', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		test.fail( true, 'open: area meta leaks past the post password' );
+		const { post } = await bracketed( wp, {
+			meta: { extra_content_area: paragraph( wp.token( 'secret' ) ) },
+			password: 'cab-e2e',
+		} );
+		const { html } = await visit( playwright, baseURL, post.link );
+		expect( html ).toContain( 'post-password-form' );
+		expect( html ).not.toContain( wp.token( 'main' ) );
+		expect( html ).not.toContain( wp.token( 'secret' ) );
 	} );
 } );
