@@ -467,6 +467,30 @@ test.describe( 'post editor, template preview', () => {
 		expect( dirty ).toBe( false );
 	} );
 
+	test( 'a change straight back to the stored markup, before a re-render, is kept', async ( {
+		admin,
+		page,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		const [ area ] = await openWithTemplate( admin, page, post.id );
+		const original = area.inner[ 0 ].content;
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const before = await meta();
+		// A keystroke and its Backspace in one tick: the block editor calls
+		// the change handler from the render before the first edit.
+		await page.evaluate(
+			( [ id, text ] ) => {
+				const be = window.wp.data.dispatch( 'core/block-editor' );
+				be.updateBlockAttributes( id, { content: `${ text }x` } );
+				be.updateBlockAttributes( id, { content: text } );
+			},
+			[ area.inner[ 0 ].clientId, original ]
+		);
+		await expect.poll( meta ).toBe( before );
+	} );
+
 	test( 'self-referential meta renders once, then RecursionError', async ( {
 		admin,
 		page,
