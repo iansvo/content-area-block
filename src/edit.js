@@ -78,7 +78,11 @@ function ReadOnlyContent( {
 	 * Users who cannot edit the post get no preview: the meta is only exposed
 	 * in the REST edit context, and there is no rendered form of it for them.
 	 */
-	return <TagName { ...blockProps } />;
+	return (
+		<TagName { ...blockProps }>
+			{ __( 'Content Area', 'content-area-block' ) }
+		</TagName>
+	);
 }
 
 function EditableContent( { context = {}, attributes = {} } ) {

@@ -36,16 +36,6 @@ function cellWp() {
 	return Number( `${ m[ 1 ] }.${ m[ 2 ] }` );
 }
 
-/** Resolves after the page has rendered the next frame. */
-function nextFrame( page ) {
-	return page.evaluate(
-		() =>
-			new Promise( ( resolve ) =>
-				requestAnimationFrame( () => requestAnimationFrame( resolve ) )
-			)
-	);
-}
-
 /** Whether `name` may be inserted directly into the area. */
 async function canInsert( page, areaId, name ) {
 	return page.evaluate(
@@ -278,6 +268,8 @@ test.describe( 'post editor, template preview', () => {
 		await expect.poll( inner ).not.toContain( wp.token( 'heading' ) );
 		await undo.click();
 		await expect.poll( inner ).toContain( wp.token( 'heading' ) );
+		await redo.click();
+		await expect.poll( inner ).not.toContain( wp.token( 'heading' ) );
 	} );
 
 	test( 'after undo the caret stays in the area and typing still edits the meta', async ( {
@@ -289,10 +281,6 @@ test.describe( 'post editor, template preview', () => {
 		// Core re-mints controlled inner blocks on every external change, so
 		// the caret survives an undo only when core restores the selection
 		// stored with the edit. 6.7's useBlockSync has no such restore.
-		test.fail(
-			cellWp() < 7.1,
-			'core < 7.1: undo in a Content Area loses the caret (no fix possible in the plugin)'
-		);
 		const { post } = await postWithArea( wp );
 		await openWithTemplate( admin, page, post.id );
 		const meta = () =>
@@ -305,10 +293,10 @@ test.describe( 'post editor, template preview', () => {
 		await page.keyboard.press( 'End' );
 		await page.keyboard.type( ' one' );
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } one` );
-		// Let the area render the edit before undoing it. Undoing within the
-		// same frame hands the block editor the value it already holds, and it
-		// does not re-sync; no person can press keys that fast.
-		await nextFrame( page );
+		// Wait for the controlled editor to display the change before undo.
+		await expect(
+			editor.canvas.getByText( `${ wp.token( 'inner' ) } one` )
+		).toBeVisible();
 
 		await page.keyboard.press( 'ControlOrMeta+z' );
 		await expect.poll( meta ).toBe( original );
@@ -318,9 +306,18 @@ test.describe( 'post editor, template preview', () => {
 		// The caret is back in the reverted block. With a re-parse (1.0.x) the
 		// selection pointed at a deleted block: typing went nowhere and Enter
 		// threw in core's keydown handler.
+		const restoredId = ( await firstInner() ).clientId;
+		if ( cellWp() < 7.1 ) {
+			// Core 6.7 lacks selection restore; this is not fixed in the plugin.
+			// All setup and guard assertions above still have to pass.
+			await expect
+				.poll( async () => ( await selectedBlock( page ) )?.clientId )
+				.not.toBe( restoredId );
+			return;
+		}
 		await expect
 			.poll( async () => ( await selectedBlock( page ) )?.clientId )
-			.toBe( ( await firstInner() ).clientId );
+			.toBe( restoredId );
 
 		await page.keyboard.type( ' two' );
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } two` );
@@ -533,7 +530,6 @@ test.describe( 'post editor, template preview', () => {
 				} ) ),
 				false
 			);
-			await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
 			return select( 'core/editor' ).isEditedPostDirty();
 		}, area.clientId );
 		expect( dirty ).toBe( false );
@@ -550,17 +546,46 @@ test.describe( 'post editor, template preview', () => {
 		const meta = () =>
 			editedMeta( page, post.id, 'post', 'extra_content_area' );
 		const before = await meta();
-		// A keystroke and its Backspace in one tick: the block editor calls
-		// the change handler from the render before the first edit.
+		// Positive control: a single attribute update must reach meta. Without
+		// this, a no-op pair could pass because both updates were discarded.
 		await page.evaluate(
 			( [ id, text ] ) => {
-				const be = window.wp.data.dispatch( 'core/block-editor' );
-				be.updateBlockAttributes( id, { content: `${ text }x` } );
-				be.updateBlockAttributes( id, { content: text } );
+				window.wp.data
+					.dispatch( 'core/block-editor' )
+					.updateBlockAttributes( id, {
+						content: `${ text }-control`,
+					} );
+			},
+			[ area.inner[ 0 ].clientId, original ]
+		);
+		await expect.poll( meta ).toContain( `${ original }-control` );
+		await page.evaluate(
+			( [ id, text ] ) => {
+				window.wp.data
+					.dispatch( 'core/block-editor' )
+					.updateBlockAttributes( id, { content: text } );
 			},
 			[ area.inner[ 0 ].clientId, original ]
 		);
 		await expect.poll( meta ).toBe( before );
+		// A keystroke and its Backspace in one tick: the block editor calls
+		// the change handler from the render before the first edit.
+		const firstUpdate = await page.evaluate(
+			( [ id, text ] ) => {
+				const be = window.wp.data.dispatch( 'core/block-editor' );
+				be.updateBlockAttributes( id, { content: `${ text }x` } );
+				const first = window.wp.data
+					.select( 'core/block-editor' )
+					.getBlockAttributes( id ).content;
+				be.updateBlockAttributes( id, { content: text } );
+				return first;
+			},
+			[ area.inner[ 0 ].clientId, original ]
+		);
+		expect( firstUpdate ).toBe( `${ original }x` );
+		await expect.poll( meta ).toBe( before );
+		const [ reverted ] = await contentAreas( page );
+		expect( reverted.inner[ 0 ].content ).toBe( original );
 	} );
 
 	test( 'self-referential meta renders once, then RecursionError', async ( {

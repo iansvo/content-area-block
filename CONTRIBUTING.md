@@ -38,7 +38,8 @@ Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"
 
 - Each test creates its own posts, templates, users and meta through REST (`tests/e2e/support/fixtures.js` → `wp`) and deletes them afterwards. There is no shared state and no ordering.
 - No `waitForTimeout`. Wait on store state or DOM state with `expect.poll` or locators.
-- Every page is guarded: an uncaught page error, a block validation failure or a block crash boundary fails the test.
+- Every page is guarded: an uncaught page/React error, a block validation failure or a block crash boundary (including transient DOM during navigation) fails the test.
+- The non-editor Query Loop branch displays a neutral “Content Area” label, not meta. Stock contributor/author users cannot edit another author's posts through REST `context=edit`; WordPress's Query Loop editor requests that context, so their preview cannot acquire those posts' private meta. The branch is a defensive fallback for alternative editors or custom permissions, not a route for viewing another author's meta. Evidence: `tests/artifacts/evidence/defect2-non-editor/` and `tests/e2e/query-loop.spec.js`.
 - No tests of React internals and no whole-DOM snapshots. A test has to be able to fail. Check it by breaking the behaviour it covers.
 
 ## Git hooks
@@ -50,6 +51,6 @@ Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"
 
 ## Releasing
 
-`npm run plugin-zip` and `npm version` run `tests/bin/release-gate.mjs` first. The gate refuses unless `tests/artifacts/release-stamp.json` exists, names the exact `HEAD` commit, records every matrix cell green with zero retries, and the tracked tree is clean. Run `npm run test:matrix` on the commit you intend to ship.
+`npm run plugin-zip` and `npm version` run `tests/bin/release-gate.mjs` first. The gate refuses unless `tests/artifacts/release-stamp.json` exists, names the exact `HEAD` commit, records every matrix cell green with zero retries, and the tracked and untracked tree is clean. The ZIP is built from a fresh `git archive` of the stamped SHA with its own `npm ci`, never from the working copy's ignored build output. Run `npm run test:matrix` on the commit you intend to ship.
 
 The WordPress.org SVN release is a manual step and stays Ian's.

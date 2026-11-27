@@ -14,6 +14,9 @@ const {
 } = require( '@wordpress/e2e-test-utils-playwright' );
 
 const VALIDATION_PATTERNS = [
+	/React (?:error|will try to recreate|caught the following error)/i,
+	/Minified React error #\d+/i,
+	/CAB-GUARD:/,
 	/Block validation failed/i,
 	/Block validation:/i,
 	/unexpected or invalid content/i,
@@ -35,8 +38,30 @@ const CORE_NOISE = [
 	'Transition was skipped. New ViewTransition started',
 ];
 
-function guardPage( page ) {
+async function guardPage( page ) {
 	const problems = [];
+	// Runs on every navigation and records transient crash/invalid DOM even if
+	// React removes it before teardown. Console reports survive navigation.
+	await page.addInitScript(
+		( [ crash, invalid ] ) => {
+			const seen = new Set();
+			const inspect = () => {
+				const text = document.body?.innerText || '';
+				for ( const marker of [ crash, invalid ] ) {
+					if ( text.includes( marker ) && ! seen.has( marker ) ) {
+						seen.add( marker );
+						console.error( `CAB-GUARD: ${ marker }` );
+					}
+				}
+			};
+			new MutationObserver( inspect ).observe( document, {
+				subtree: true,
+				childList: true,
+				characterData: true,
+			} );
+		},
+		[ CRASH_TEXT, INVALID_TEXT ]
+	);
 	page.on(
 		'pageerror',
 		( error ) =>
@@ -254,7 +279,7 @@ class WpFactory {
 			storageState: { cookies: [], origins: [] },
 		} );
 		const page = await context.newPage();
-		this.guards.push( guardPage( page ) );
+		this.guards.push( await guardPage( page ) );
 		await page.goto( '/wp-login.php' );
 		await page.locator( '#user_login' ).fill( user.username );
 		await page.locator( '#user_pass' ).fill( user.password );
@@ -281,7 +306,7 @@ class WpFactory {
 
 const test = base.extend( {
 	page: async ( { page }, use ) => {
-		const check = guardPage( page );
+		const check = await guardPage( page );
 		await use( page );
 		const problems = await check();
 		expect( problems, 'page guard: errors raised during the test' ).toEqual(

@@ -2,9 +2,10 @@
  * Inside a Query Loop the area is read-only and must preview each queried
  * post's area meta, not its post_content (defect 2 in the 7.1 review).
  *
- * The non-editor variant is not reachable with stock roles: the Query Loop
- * lists posts through REST `context=edit`, which only returns posts the user
- * can edit. Evidence: tests/artifacts/evidence/defect2-non-editor/ (report).
+ * The non-editor fallback is a neutral label (never private meta). Stock
+ * contributor/author users cannot see other authors' posts in a Query Loop
+ * editor preview: core fetches REST context=edit, which only returns posts
+ * they may edit. See CONTRIBUTING.md and evidence/defect2-non-editor.
  */
 const { test, expect } = require( './support/fixtures' );
 const {
