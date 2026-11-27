@@ -87,3 +87,7 @@ add_filter(
 	10,
 	5
 );
+
+// Keep the suite off the network: no block-directory search on api.wordpress.org
+// from the inserter.
+remove_action( 'enqueue_block_editor_assets', 'wp_enqueue_editor_block_directory_assets' );
