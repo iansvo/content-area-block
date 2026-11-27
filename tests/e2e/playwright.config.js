@@ -11,7 +11,11 @@ const artifacts = path.resolve( __dirname, '../artifacts', cell );
 
 module.exports = defineConfig( {
 	testDir: __dirname,
-	testMatch: '**/*.spec.js',
+	// capture-stored.js regenerates tests/fixtures/stored/ from an old build;
+	// it runs only on request (see tests/fixtures/stored/README.md).
+	testMatch: process.env.CAB_CAPTURE_VERSION
+		? '**/capture-stored.js'
+		: '**/*.spec.js',
 	outputDir: path.join( artifacts, 'pw-results' ),
 	globalSetup: require.resolve( './global-setup.js' ),
 	// Every test owns its data, so tests may run in any order and in parallel.
