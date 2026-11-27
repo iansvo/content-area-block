@@ -271,6 +271,52 @@ test.describe( 'post editor, template preview', () => {
 			.toEqual( [ [ 'core/paragraph', '' ] ] );
 	} );
 
+	test( 'two areas changed in the same tick both keep their change', async ( {
+		admin,
+		page,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp, {
+			areas: [ cabMarkup(), cabMarkup( { metaKey: 'cab_e2e_second' } ) ],
+			meta: {
+				extra_content_area: paragraph( wp.token( 'first' ) ),
+				cab_e2e_second: paragraph( wp.token( 'second' ) ),
+			},
+		} );
+		const areas = await openWithTemplate( admin, page, post.id, 2 );
+		await page.evaluate(
+			( [ first, second, a, b ] ) => {
+				const { createBlock } = window.wp.blocks;
+				const be = window.wp.data.dispatch( 'core/block-editor' );
+				be.replaceInnerBlocks( first, [
+					createBlock( 'core/paragraph', { content: a } ),
+				] );
+				be.replaceInnerBlocks( second, [
+					createBlock( 'core/paragraph', { content: b } ),
+				] );
+			},
+			[
+				areas[ 0 ].clientId,
+				areas[ 1 ].clientId,
+				wp.token( 'first-new' ),
+				wp.token( 'second-new' ),
+			]
+		);
+		// The later of the two edits has landed.
+		await expect
+			.poll( () => editedMeta( page, post.id, 'post', 'cab_e2e_second' ) )
+			.toContain( wp.token( 'second-new' ) );
+		await savePost( page );
+
+		const saved = await rawPost( wp, post );
+		expect( saved.meta.extra_content_area ).toBe(
+			paragraph( wp.token( 'first-new' ) )
+		);
+		expect( saved.meta.cab_e2e_second ).toBe(
+			paragraph( wp.token( 'second-new' ) )
+		);
+	} );
+
 	test( 'two areas with different meta keys edit independently', async ( {
 		admin,
 		page,
