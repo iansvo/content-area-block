@@ -100,6 +100,20 @@ export function useNoRecursiveRenders( uniqueId, blockName = '' ) {
 
 const EMPTY_ARRAY = [];
 
+/**
+ * The block editor passes the selection with every change, as core's
+ * useEntityBlockEditor records it: in the same edit as the blocks, so the
+ * undo record carries the caret from before and after the change. Without it
+ * an undo restored the blocks but left the caret wherever it was last moved
+ * without typing, and the next keystroke landed mid-text.
+ *
+ * @param {Object} options Options the block editor passed to onChange/onInput.
+ * @return {Object} A `selection` edit, or nothing when there is no selection.
+ */
+function withSelection( options ) {
+	return options?.selection ? { selection: options.selection } : {};
+}
+
 export function useMetaBlockEditor( { attributes, context } ) {
 	const { postType, postId: contextPostId } = context;
 	const providerId = useEntityId( 'postType', postType );
@@ -129,17 +143,19 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const storedBlocks = editedRecord?.[ BLOCKS_KEY ];
 
 	// The last blocks this editor wrote, with the markup they serialized to.
-	// Saving clears the `_blocks` edit; while the saved meta is still exactly
-	// that markup, keep the same block objects. Re-parsing minted new client
-	// IDs, replacing the block being edited and dropping the caret on save.
 	const written = useRef( { content: null, blocks: null } );
 
-	// The blocks last parsed from meta, with that markup. Undoing the first
-	// edit restores an unset `_blocks` edit; handing back these same objects
-	// keeps the client IDs the undone selection refers to, so core (7.1+) puts
-	// the caret back. A re-parse minted new IDs: the caret was lost, typing
-	// went nowhere and Enter threw in core's keydown handler.
-	const parsed = useRef( { content: null, blocks: null } );
+	// The blocks shown while there is no `_blocks` edit, with that markup: the
+	// persisted baseline. Unlike core's transient `blocks` edit, `_blocks` is
+	// sent with the save and cleared from edits when the response arrives, so
+	// the first edit after loading or saving records an unset `_blocks` as its
+	// undo state. Undoing it restores only the meta string; handing back these
+	// same objects keeps the client IDs the undone selection refers to, so core
+	// (7.1+) puts the caret back. A re-parse minted new IDs: the caret was
+	// lost, typing went into the discarded tree and Enter threw in core's
+	// keydown handler. After a save the baseline is the blocks just written,
+	// which also keeps the block being edited (and the caret) on save.
+	const baseline = useRef( { content: null, blocks: null } );
 
 	const blocks = useMemo( () => {
 		// If we have local blocks from a recent edit, use those
@@ -150,14 +166,14 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		if ( storedBlocks ) {
 			return storedBlocks;
 		}
-		if ( content && content === written.current.content ) {
-			return written.current.blocks;
-		}
 		if ( content ) {
-			if ( content !== parsed.current.content ) {
-				parsed.current = { content, blocks: parse( content ) };
+			if ( content !== baseline.current.content ) {
+				baseline.current =
+					content === written.current.content
+						? written.current
+						: { content, blocks: parse( content ) };
 			}
-			return parsed.current.blocks;
+			return baseline.current.blocks;
 		}
 		return EMPTY_ARRAY;
 	}, [ localBlocks, storedBlocks, content ] );
@@ -193,7 +209,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	}, [ storedBlocks, localBlocks ] );
 
 	const onChange = useCallback(
-		( newBlocks ) => {
+		( newBlocks, options ) => {
 			const noChange = blocks === newBlocks;
 			if ( noChange ) {
 				return __unstableCreateUndoLevel(
@@ -222,6 +238,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				// at dispatch time. Spreading this render's copy of `meta` let
 				// a second area changed in the same tick revert the first.
 				meta: { [ metaKey ]: serializedContent },
+				...withSelection( options ),
 			};
 
 			editEntityRecord( 'postType', postType, postId, edits, {
@@ -241,7 +258,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	);
 
 	const onInput = useCallback(
-		( newBlocks ) => {
+		( newBlocks, options ) => {
 			const serializedContent = __unstableSerializeAndClean( newBlocks );
 			if ( isStored( serializedContent ) ) {
 				return;
@@ -254,6 +271,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
 				meta: { [ metaKey ]: serializedContent },
+				...withSelection( options ),
 			};
 
 			editEntityRecord( 'postType', postType, postId, edits, {

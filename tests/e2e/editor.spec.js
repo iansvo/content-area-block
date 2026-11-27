@@ -193,16 +193,49 @@ test.describe( 'post editor, template preview', () => {
 		editor,
 		wp,
 	} ) => {
+		// The saved baseline has no `_blocks` edit (saving clears it), so the
+		// undo record of the first edit after a save restores only the meta
+		// string. 1.0.x and 1.1.0-rc re-parsed it: new client IDs, the restored
+		// selection matched no block and typing went into the discarded tree
+		// ("baseline changed again"). The area's own client IDs must survive.
+		//
+		// Core (7.1+) gives controlled inner blocks fresh *store* IDs on every
+		// external change and maps the area's IDs and selection onto them, so
+		// stable IDs are asserted where the area keeps them: in its blocks
+		// edit and in the selection core restores, and the selected store
+		// block must be the restored one.
 		const { post } = await postWithArea( wp );
 		await openWithTemplate( admin, page, post.id );
-		const inner = editor.canvas.getByText( wp.token( 'inner' ) );
-		await inner.click();
-		await page.keyboard.press( 'End' );
-		await page.keyboard.type( ' baseline' );
 		const meta = () =>
 			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const areaEdit = () =>
+			page.evaluate( ( id ) => {
+				const edits =
+					window.wp.data
+						.select( 'core' )
+						.getEntityRecordEdits( 'postType', 'post', id ) || {};
+				return {
+					ids: ( edits.extra_content_area_blocks || [] ).map(
+						( b ) => b.clientId
+					),
+					selection: edits.selection?.selectionStart?.clientId,
+					offset: edits.selection?.selectionStart?.offset,
+				};
+			}, post.id );
+		const firstInner = async () =>
+			( await contentAreas( page ) )[ 0 ].inner[ 0 ];
+
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' baseline' );
 		await expect.poll( meta ).toContain( ' baseline' );
 		const baseline = await meta();
+		const typed = await areaEdit();
+		expect( typed.ids ).toHaveLength( 2 );
+		const baselineText = `${ wp.token( 'inner' ) } baseline`;
+		expect( typed.selection ).toBe( typed.ids[ 0 ] );
+		expect( typed.offset ).toBe( baselineText.length );
+
 		await savePost( page );
 		const ids = ( await contentAreas( page ) )[ 0 ].inner.map(
 			( b ) => b.clientId
@@ -210,30 +243,51 @@ test.describe( 'post editor, template preview', () => {
 		await page.keyboard.type( ' changed' );
 		await expect.poll( meta ).toContain( ' baseline changed' );
 		await expect(
-			editor.canvas.getByText(
-				`${ wp.token( 'inner' ) } baseline changed`
-			)
+			editor.canvas.getByText( `${ baselineText } changed` )
 		).toBeVisible();
+		// Typing keeps both layers of IDs.
+		expect(
+			( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => b.clientId )
+		).toEqual( ids );
+		expect( ( await areaEdit() ).ids ).toEqual( typed.ids );
+
 		await page.keyboard.press( 'ControlOrMeta+z' );
 		await expect.poll( meta ).toBe( baseline );
 		await expect
-			.poll( async () =>
-				( await contentAreas( page ) )[ 0 ].inner.map(
-					( b ) => b.clientId
-				)
-			)
-			.toEqual( ids );
-		await expect
-			.poll(
-				async () =>
-					( await contentAreas( page ) )[ 0 ].inner[ 0 ].content
-			)
-			.toBe( `${ wp.token( 'inner' ) } baseline` );
+			.poll( async () => ( await firstInner() ).content )
+			.toBe( baselineText );
+		// The selection core restored names the area's original first block,
+		// at the end of the saved text...
+		expect( await areaEdit() ).toEqual( {
+			ids: [],
+			selection: typed.ids[ 0 ],
+			offset: baselineText.length,
+		} );
+		if ( cellWp() < 7.1 ) {
+			// Core 6.7 restores the record but not the store selection:
+			// nested controlled inner blocks are re-cloned and only a
+			// `selection` prop, which inner blocks never get, is applied
+			// (see the undo/caret test below). Not fixable in the plugin;
+			// everything above still has to pass.
+			await expect
+				.poll( async () => ( await selectedBlock( page ) )?.clientId )
+				.not.toBe( ( await firstInner() ).clientId );
+			return;
+		}
+		// ...and is mapped onto the restored block in the store.
+		const restored = await firstInner();
 		await expect
 			.poll( async () => ( await selectedBlock( page ) )?.clientId )
-			.toBe( ids[ 0 ] );
+			.toBe( restored.clientId );
+
 		await page.keyboard.type( ' again' );
-		await expect.poll( meta ).toContain( ' baseline again' );
+		await expect.poll( meta ).toContain( `${ baselineText } again` );
+		expect( ( await firstInner() ).content ).toBe(
+			`${ baselineText } again`
+		);
+		// The edit after the undo carries the same client IDs as before the
+		// save: the baseline's blocks came back, not a re-parse of them.
+		expect( ( await areaEdit() ).ids ).toEqual( typed.ids );
 	} );
 
 	test( 'Enter then typing keeps every keystroke in the new block', async ( {
