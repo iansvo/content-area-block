@@ -187,6 +187,55 @@ test.describe( 'post editor, template preview', () => {
 		);
 	} );
 
+	test( 'undo to the saved baseline preserves client IDs and the typing target', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		const inner = editor.canvas.getByText( wp.token( 'inner' ) );
+		await inner.click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' baseline' );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		await expect.poll( meta ).toContain( ' baseline' );
+		const baseline = await meta();
+		await savePost( page );
+		const ids = ( await contentAreas( page ) )[ 0 ].inner.map(
+			( b ) => b.clientId
+		);
+		await page.keyboard.type( ' changed' );
+		await expect.poll( meta ).toContain( ' baseline changed' );
+		await expect(
+			editor.canvas.getByText(
+				`${ wp.token( 'inner' ) } baseline changed`
+			)
+		).toBeVisible();
+		await page.keyboard.press( 'ControlOrMeta+z' );
+		await expect.poll( meta ).toBe( baseline );
+		await expect
+			.poll( async () =>
+				( await contentAreas( page ) )[ 0 ].inner.map(
+					( b ) => b.clientId
+				)
+			)
+			.toEqual( ids );
+		await expect
+			.poll(
+				async () =>
+					( await contentAreas( page ) )[ 0 ].inner[ 0 ].content
+			)
+			.toBe( `${ wp.token( 'inner' ) } baseline` );
+		await expect
+			.poll( async () => ( await selectedBlock( page ) )?.clientId )
+			.toBe( ids[ 0 ] );
+		await page.keyboard.type( ' again' );
+		await expect.poll( meta ).toContain( ' baseline again' );
+	} );
+
 	test( 'Enter then typing keeps every keystroke in the new block', async ( {
 		admin,
 		page,
