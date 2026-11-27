@@ -26,15 +26,29 @@ const INVALID_TEXT = 'This block contains unexpected or invalid content';
  *
  * @param {import('@playwright/test').Page} page
  */
+/**
+ * Uncaught errors that core raises with this plugin deactivated. Exact
+ * messages only; anything else still fails the test.
+ */
+const CORE_NOISE = [
+	// WP 6.7 site editor, every load (document.startViewTransition).
+	'Transition was skipped. New ViewTransition started',
+];
+
 function guardPage( page ) {
 	const problems = [];
-	page.on( 'pageerror', ( error ) =>
-		problems.push(
-			`uncaught page error: ${ error.message }\n${ ( error.stack || '' )
-				.split( '\n' )
-				.slice( 1, 6 )
-				.join( '\n' ) }`
-		)
+	page.on(
+		'pageerror',
+		( error ) =>
+			CORE_NOISE.includes( error.message.trim() ) ||
+			problems.push(
+				`uncaught page error: ${ error.message }\n${ (
+					error.stack || ''
+				)
+					.split( '\n' )
+					.slice( 1, 6 )
+					.join( '\n' ) }`
+			)
 	);
 	page.on( 'console', ( message ) => {
 		const text = message.text();
