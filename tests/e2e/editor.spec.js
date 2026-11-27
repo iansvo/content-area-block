@@ -396,6 +396,31 @@ test.describe( 'post editor, template preview', () => {
 		expect( ( await selectedBlock( page ) )?.clientId ).toBe( selected );
 	} );
 
+	test( 'a change that serializes to the stored markup does not dirty the post', async ( {
+		admin,
+		page,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		const [ area ] = await openWithTemplate( admin, page, post.id );
+		const dirty = await page.evaluate( async ( id ) => {
+			const { select, dispatch } = window.wp.data;
+			const blocks = select( 'core/block-editor' ).getBlocks( id );
+			// New objects, same client IDs and markup: a rebuilt identical tree.
+			dispatch( 'core/block-editor' ).replaceInnerBlocks(
+				id,
+				blocks.map( ( b ) => ( {
+					...b,
+					attributes: { ...b.attributes },
+				} ) ),
+				false
+			);
+			await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+			return select( 'core/editor' ).isEditedPostDirty();
+		}, area.clientId );
+		expect( dirty ).toBe( false );
+	} );
+
 	test( 'content-only mode shows the notice and no settings', async ( {
 		admin,
 		page,
