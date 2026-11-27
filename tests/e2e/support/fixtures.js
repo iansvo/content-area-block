@@ -117,6 +117,7 @@ class WpFactory {
 		password,
 		author,
 		categories,
+		...extra
 	} = {} ) {
 		const restBase = REST_BASE[ type ] || type;
 		const data = {
@@ -124,6 +125,7 @@ class WpFactory {
 			content,
 			status,
 			meta,
+			...extra,
 		};
 		if ( template !== undefined ) {
 			data.template = template;

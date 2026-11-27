@@ -35,6 +35,20 @@ add_action(
 			)
 		);
 
+		// Opt-in switch for the filter probe below; settable through REST.
+		register_post_meta(
+			'',
+			'_cab_e2e_filter',
+			array(
+				'type'          => 'string',
+				'single'        => true,
+				'show_in_rest'  => true,
+				'auth_callback' => static function () {
+					return current_user_can( 'edit_posts' );
+				},
+			)
+		);
+
 		// A REST-visible post type WITHOUT custom-fields support.
 		register_post_type(
 			'cab_nocf',
@@ -61,11 +75,12 @@ add_filter(
 			return $output;
 		}
 		return sprintf(
-			'<div data-cab-filter="post:%d;key:%s;raw:%s;block:%s">%s</div>',
+			'<div data-cab-filter="post:%d;key:%s;raw:%s;block:%s;loop:%s">%s</div>',
 			(int) $post_id,
 			esc_attr( $attributes['metaKey'] ?? '' ),
 			false !== strpos( (string) $content, '<!-- wp:' ) ? 'blocks' : 'none',
 			esc_attr( $block instanceof WP_Block ? $block->name : gettype( $block ) ),
+			in_the_loop() ? 'in' : 'out',
 			$output
 		);
 	},

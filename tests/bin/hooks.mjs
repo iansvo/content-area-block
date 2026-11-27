@@ -112,7 +112,12 @@ function prePush() {
 	}
 	const name = cellName( '7.2', '8.3' );
 	const res = sh( 'node', [ 'tests/bin/run.mjs', 'all' ], {
-		env: { ...process.env, CAB_WP: '7.2', CAB_PHP: '8.3' },
+		env: {
+			...process.env,
+			CAB_WP: '7.2',
+			CAB_PHP: '8.3',
+			CAB_NO_BUILD: '1',
+		},
 	} );
 	if ( res.status !== 0 ) {
 		process.stderr.write(

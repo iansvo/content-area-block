@@ -128,21 +128,30 @@ function cab_markup( array $attributes = array() ) {
 }
 
 /**
- * Render a Content Area the way a template does: as a block with postId context.
+ * Render a Content Area the way a singular template does: as a block with
+ * postId context while the global $post is that post (render_block() derives
+ * nested blocks' context from the global).
  *
  * @param int   $post_id    Post ID for context.
  * @param array $attributes Block attributes.
  */
 function cab_render( $post_id, array $attributes = array() ) {
-	$parsed = parse_blocks( cab_markup( $attributes ) )[0];
-	$block  = new WP_Block(
-		$parsed,
-		array(
-			'postId'   => $post_id,
-			'postType' => get_post_type( $post_id ),
-		)
-	);
-	return $block->render();
+	global $post;
+	$previous = $post;
+	$post     = get_post( $post_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	try {
+		$parsed = parse_blocks( cab_markup( $attributes ) )[0];
+		$block  = new WP_Block(
+			$parsed,
+			array(
+				'postId'   => $post_id,
+				'postType' => get_post_type( $post_id ),
+			)
+		);
+		return $block->render();
+	} finally {
+		$post = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	}
 }
 
 /**

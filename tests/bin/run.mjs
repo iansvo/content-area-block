@@ -6,6 +6,8 @@
  *   node tests/bin/run.mjs php
  *   node tests/bin/run.mjs all
  *
+ * Builds first (the plugin loads build/, not src/, so a stale build would be
+ * tested instead of the source); CAB_NO_BUILD=1 skips that.
  * Starts (or reuses) the cell's wp-env first; CAB_NO_START=1 skips that.
  * Artifacts go to tests/artifacts/<cell>/.
  */
@@ -90,6 +92,16 @@ if ( import.meta.url === `file://${ process.argv[ 1 ] }` ) {
 			'usage: run.mjs e2e|php|all [playwright args]\n'
 		);
 		process.exit( 2 );
+	}
+	if (
+		! process.env.CAB_NO_BUILD &&
+		spawnSync( 'npm', [ 'run', 'build', '--silent' ], {
+			cwd: ROOT,
+			stdio: [ 'ignore', 'ignore', 'inherit' ],
+		} ).status !== 0
+	) {
+		process.stderr.write( 'build failed\n' );
+		process.exit( 1 );
 	}
 	process.exit( runCell( cellName(), what, extra ) ? 0 : 1 );
 }

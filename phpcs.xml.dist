@@ -10,6 +10,8 @@
 	<exclude-pattern>*/node_modules/*</exclude-pattern>
 	<exclude-pattern>*/vendor/*</exclude-pattern>
 	<exclude-pattern>*/build/*</exclude-pattern>
+	<!-- Verbatim copy of the 1.0.3 render file, kept as a test oracle. -->
+	<exclude-pattern>tests/php/fixtures/*</exclude-pattern>
 
 	<arg name="extensions" value="php"/>
 	<arg name="colors"/>
