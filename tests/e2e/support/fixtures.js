@@ -29,7 +29,12 @@ const INVALID_TEXT = 'This block contains unexpected or invalid content';
 function guardPage( page ) {
 	const problems = [];
 	page.on( 'pageerror', ( error ) =>
-		problems.push( `uncaught page error: ${ error.message }` )
+		problems.push(
+			`uncaught page error: ${ error.message }\n${ ( error.stack || '' )
+				.split( '\n' )
+				.slice( 1, 6 )
+				.join( '\n' ) }`
+		)
 	);
 	page.on( 'console', ( message ) => {
 		const text = message.text();

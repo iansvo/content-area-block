@@ -223,8 +223,8 @@ test.describe( 'post editor, template preview', () => {
 		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
 		await page.keyboard.press( 'End' );
 		await page.keyboard.type( ' typed' );
+		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } typed` );
 		const typed = await meta();
-		expect( typed ).toContain( `${ wp.token( 'inner' ) } typed` );
 
 		await undo.click();
 		await expect.poll( meta ).toBe( original );
@@ -365,31 +365,35 @@ test.describe( 'post editor, template preview', () => {
 		} );
 	}
 
-	// OPEN DEFECT (see the report, evidence/dirty-after-save): on WP 7.1+ the
-	// `<metaKey>_blocks` edit survives the save, so the post stays dirty. This
-	// is expected to fail there; once fixed, Playwright reports it and the
-	// annotation has to go.
-	test( 'the post is clean after saving', async ( {
+	// Found by this suite: on WP 7.1+ the post stayed dirty after every save
+	// (evidence/dirty-after-save).
+	test( 'saving leaves the post clean and the inner blocks in place', async ( {
 		admin,
 		page,
 		editor,
 		wp,
 	} ) => {
-		test.fail(
-			! /^wp67-/.test( process.env.CAB_CELL || '' ),
-			'open defect: post stays dirty after save on WP 7.1+'
-		);
 		const { post } = await postWithArea( wp );
 		await openWithTemplate( admin, page, post.id );
 		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
 		await page.keyboard.press( 'End' );
 		await page.keyboard.type( ' edited' );
+		const ids = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map(
+				( b ) => b.clientId
+			);
+		const before = await ids();
+		const selected = ( await selectedBlock( page ) ).clientId;
+
 		await savePost( page );
+
 		expect(
 			await page.evaluate( () =>
 				window.wp.data.select( 'core/editor' ).isEditedPostDirty()
 			)
 		).toBe( false );
+		expect( await ids() ).toEqual( before );
+		expect( ( await selectedBlock( page ) )?.clientId ).toBe( selected );
 	} );
 
 	test( 'content-only mode shows the notice and no settings', async ( {
