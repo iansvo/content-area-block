@@ -10,6 +10,7 @@ import {
 	createContext,
 	useMemo,
 	useEffect,
+	useRef,
 	useState,
 } from '@wordpress/element';
 import {
@@ -127,6 +128,12 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// blocks visible in List View but impossible to select or edit).
 	const storedBlocks = editedRecord?.[ BLOCKS_KEY ];
 
+	// The last blocks this editor wrote, with the markup they serialized to.
+	// Saving clears the `_blocks` edit; while the saved meta is still exactly
+	// that markup, keep the same block objects. Re-parsing minted new client
+	// IDs, replacing the block being edited and dropping the caret on save.
+	const written = useRef( { content: null, blocks: null } );
+
 	const blocks = useMemo( () => {
 		// If we have local blocks from a recent edit, use those
 		if ( localBlocks ) {
@@ -135,6 +142,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		// Otherwise use stored blocks
 		if ( storedBlocks ) {
 			return storedBlocks;
+		}
+		if ( content && content === written.current.content ) {
+			return written.current.blocks;
 		}
 		if ( content ) {
 			return parse( content );
@@ -169,6 +179,14 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 			const serializedContent = __unstableSerializeAndClean( newBlocks );
 
+			// The block editor can hand back a rebuilt tree that serializes to
+			// exactly the stored markup (WP 7.1+ does this while saving).
+			// Recording that as an edit left the post dirty after every save.
+			if ( serializedContent === content ) {
+				return;
+			}
+			written.current = { content: serializedContent, blocks: newBlocks };
+
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );
 
@@ -187,6 +205,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		[
 			BLOCKS_KEY,
 			blocks,
+			content,
 			editEntityRecord,
 			meta,
 			metaKey,
@@ -198,10 +217,14 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 	const onInput = useCallback(
 		( newBlocks ) => {
+			const serializedContent = __unstableSerializeAndClean( newBlocks );
+			if ( serializedContent === content ) {
+				return;
+			}
+			written.current = { content: serializedContent, blocks: newBlocks };
+
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );
-
-			const serializedContent = __unstableSerializeAndClean( newBlocks );
 
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
@@ -215,7 +238,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				isCached: true,
 			} );
 		},
-		[ BLOCKS_KEY, editEntityRecord, meta, metaKey, postId, postType ]
+		[
+			BLOCKS_KEY,
+			content,
+			editEntityRecord,
+			meta,
+			metaKey,
+			postId,
+			postType,
+		]
 	);
 
 	return { blocks, onChange, onInput };
