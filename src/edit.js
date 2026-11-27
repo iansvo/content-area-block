@@ -46,18 +46,16 @@ function ReadOnlyContent( {
 	userCanEdit,
 	postType,
 	postId,
+	metaKey,
 	tagName: TagName = 'div',
 } ) {
-	const [ , , content ] = useEntityProp(
-		'postType',
-		postType,
-		'content',
-		postId
-	);
+	// The area previews its own meta field, never the post's content.
+	const [ meta ] = useEntityProp( 'postType', postType, 'meta', postId );
+	const raw = userCanEdit && metaKey ? meta?.[ metaKey ] : undefined;
 	const blockProps = useBlockProps( { className: layoutClassNames } );
 	const blocks = useMemo( () => {
-		return content?.raw ? parse( content.raw ) : [];
-	}, [ content?.raw ] );
+		return typeof raw === 'string' && raw ? parse( raw ) : [];
+	}, [ raw ] );
 	const blockPreviewProps = useBlockPreview( {
 		blocks,
 		props: blockProps,
@@ -76,21 +74,11 @@ function ReadOnlyContent( {
 		return <div { ...blockPreviewProps }></div>;
 	}
 
-	return content?.protected ? (
-		<TagName { ...blockProps }>
-			<Warning>
-				{ __(
-					'This content is password protected.',
-					'content-area-block'
-				) }
-			</Warning>
-		</TagName>
-	) : (
-		<TagName
-			{ ...blockProps }
-			dangerouslySetInnerHTML={ { __html: content?.rendered } }
-		></TagName>
-	);
+	/*
+	 * Users who cannot edit the post get no preview: the meta is only exposed
+	 * in the REST edit context, and there is no rendered form of it for them.
+	 */
+	return <TagName { ...blockProps } />;
 }
 
 function EditableContent( { context = {}, attributes = {} } ) {
@@ -146,7 +134,10 @@ function EditableContent( { context = {}, attributes = {} } ) {
 }
 
 function Content( props ) {
-	const { context: { queryId, postType, postId } = {} } = props;
+	const {
+		context: { queryId, postType, postId } = {},
+		attributes: { metaKey } = {},
+	} = props;
 	const isDescendentOfQueryLoop = Number.isFinite( queryId );
 	const userCanEdit = useCanEditEntity( 'postType', postType, postId );
 	const isEditable = userCanEdit && ! isDescendentOfQueryLoop;
@@ -158,6 +149,7 @@ function Content( props ) {
 			userCanEdit={ userCanEdit }
 			postType={ postType }
 			postId={ postId }
+			metaKey={ metaKey }
 		/>
 	);
 }
