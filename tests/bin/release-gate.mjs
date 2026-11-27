@@ -23,7 +23,7 @@ if ( stamp.sha !== sha ) {
 	refuse( `stamp is for ${ stamp.sha }, HEAD is ${ sha }` );
 }
 if ( ! isClean() ) {
-	refuse( 'working tree has uncommitted changes to tracked files' );
+	refuse( 'working tree has tracked or untracked changes' );
 }
 const missing = Object.keys( CELLS ).filter(
 	( name ) => ! stamp.cells?.[ name ]?.ok

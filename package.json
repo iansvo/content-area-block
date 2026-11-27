@@ -13,7 +13,7 @@
 		"lint:js": "wp-scripts lint-js src tests --ext .js,.mjs",
 		"lint:php": "phpcs",
 		"packages-update": "wp-scripts packages-update",
-		"plugin-zip": "node tests/bin/release-gate.mjs && wp-scripts build && wp-scripts plugin-zip",
+		"plugin-zip": "node tests/bin/plugin-zip.mjs",
 		"preversion": "node tests/bin/release-gate.mjs",
 		"prepare": "node tests/bin/hooks.mjs install",
 		"start": "wp-scripts start",

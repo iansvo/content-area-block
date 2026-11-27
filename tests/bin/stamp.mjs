@@ -20,7 +20,7 @@ export function headSha() {
 	return git( [ 'rev-parse', 'HEAD' ] );
 }
 
-/** No uncommitted changes to tracked files (untracked/ignored files are fine). */
+/** Only ignored build/dependency artifacts may coexist with a stamped commit. */
 export function isClean() {
-	return git( [ 'status', '--porcelain', '--untracked-files=no' ] ) === '';
+	return git( [ 'status', '--porcelain', '--untracked-files=all' ] ) === '';
 }

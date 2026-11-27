@@ -59,6 +59,17 @@ function stagedFiles() {
 	return res.out ? res.out.split( '\n' ) : [];
 }
 
+function stagedBlob( file ) {
+	const result = spawnSync( 'git', [ 'show', `:${ file }` ], {
+		cwd: ROOT,
+		encoding: 'utf8',
+	} );
+	if ( result.status !== 0 ) {
+		throw new Error( `Cannot read staged ${ file }: ${ result.stderr }` );
+	}
+	return result.stdout;
+}
+
 function preCommit() {
 	const files = stagedFiles();
 	const js = files.filter(
@@ -72,7 +83,13 @@ function preCommit() {
 	if ( js.length ) {
 		process.stdout.write( `pre-commit: eslint ${ js.length } file(s)\n` );
 		const bin = path.join( ROOT, 'node_modules/.bin/wp-scripts' );
-		ok = sh( bin, [ 'lint-js', ...js ] ).status === 0 && ok;
+		for ( const file of js ) {
+			ok =
+				sh( bin, [ 'lint-js', '--stdin', '--stdin-filename', file ], {
+					input: stagedBlob( file ),
+					stdio: [ 'pipe', 'inherit', 'inherit' ],
+				} ).status === 0 && ok;
+		}
 	}
 
 	if ( php.length ) {
@@ -80,7 +97,10 @@ function preCommit() {
 			`pre-commit: php lint ${ php.length } file(s)\n`
 		);
 		for ( const f of php ) {
-			const res = capture( 'php', [ '-l', f ] );
+			const res = sh( 'php', [ '-l' ], {
+				input: stagedBlob( f ),
+				stdio: [ 'pipe', 'pipe', 'pipe' ],
+			} );
 			if ( res.status !== 0 ) {
 				process.stderr.write( res.stdout + res.stderr );
 				ok = false;
@@ -93,7 +113,13 @@ function preCommit() {
 			);
 			return 1;
 		}
-		ok = sh( phpcs, php ).status === 0 && ok;
+		for ( const file of php ) {
+			ok =
+				sh( phpcs, [ `--stdin-path=${ file }`, '-' ], {
+					input: stagedBlob( file ),
+					stdio: [ 'pipe', 'inherit', 'inherit' ],
+				} ).status === 0 && ok;
+		}
 	}
 
 	if ( ! ok ) {
@@ -103,6 +129,32 @@ function preCommit() {
 }
 
 function prePush() {
+	const refs = fs
+		.readFileSync( 0, 'utf8' )
+		.trim()
+		.split( '\n' )
+		.filter( Boolean );
+	const head = capture( 'git', [ 'rev-parse', 'HEAD' ] ).out;
+	const dirty = capture( 'git', [
+		'status',
+		'--porcelain',
+		'--untracked-files=all',
+	] ).out;
+	if (
+		dirty ||
+		refs.some( ( line ) => {
+			const fields = line.trim().split( /\s+/ );
+			return fields.length !== 4 || fields[ 1 ] !== head;
+		} )
+	) {
+		process.stderr.write(
+			'pre-push: dirty tree or pushed ref tip differs from HEAD; push refused.\n'
+		);
+		return 1;
+	}
+	if ( ! refs.length ) {
+		return 0;
+	}
 	process.stdout.write(
 		'pre-push: build, then the full suite on WordPress 7.2\n'
 	);
