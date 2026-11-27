@@ -1,7 +1,7 @@
 /**
  * WordPress dependencies
  */
-import { useSelect, useDispatch } from '@wordpress/data';
+import { useSelect, useDispatch, useRegistry } from '@wordpress/data';
 import { store as coreStore, useEntityId } from '@wordpress/core-data';
 import { useBlockEditContext } from '@wordpress/block-editor';
 import {
@@ -155,6 +155,22 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );
 
+	// The block editor keeps its change handlers in a ref that is updated only
+	// after a render, so a keystroke can arrive at the previous render's
+	// callback. Compare against the live record, never this render's `content`:
+	// a stale copy made Backspace-after-a-keystroke look like "no change".
+	const registry = useRegistry();
+	const isStored = useCallback(
+		( serialized ) =>
+			serialized ===
+			( registry
+				.select( coreStore )
+				.getEditedEntityRecord( 'postType', postType, postId )?.meta?.[
+				metaKey
+			] || '' ),
+		[ registry, postType, postId, metaKey ]
+	);
+
 	// Hand over from the local copy to the entity record only once the record
 	// holds these exact blocks. Clearing as soon as it held *any* blocks let the
 	// controlled value fall back to the previous keystroke's blocks for a
@@ -182,7 +198,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			// The block editor can hand back a rebuilt tree that serializes to
 			// exactly the stored markup (WP 7.1+ does this while saving).
 			// Recording that as an edit left the post dirty after every save.
-			if ( serializedContent === content ) {
+			if ( isStored( serializedContent ) ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
@@ -205,8 +221,8 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		[
 			BLOCKS_KEY,
 			blocks,
-			content,
 			editEntityRecord,
+			isStored,
 			metaKey,
 			postId,
 			postType,
@@ -217,7 +233,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const onInput = useCallback(
 		( newBlocks ) => {
 			const serializedContent = __unstableSerializeAndClean( newBlocks );
-			if ( serializedContent === content ) {
+			if ( isStored( serializedContent ) ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
@@ -234,7 +250,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				isCached: true,
 			} );
 		},
-		[ BLOCKS_KEY, content, editEntityRecord, metaKey, postId, postType ]
+		[ BLOCKS_KEY, editEntityRecord, isStored, metaKey, postId, postType ]
 	);
 
 	return { blocks, onChange, onInput };
