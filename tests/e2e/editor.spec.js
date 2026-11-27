@@ -297,6 +297,9 @@ test.describe( 'post editor, template preview', () => {
 		await expect(
 			editor.canvas.getByText( `${ wp.token( 'inner' ) } one` )
 		).toBeVisible();
+		await expect
+			.poll( async () => ( await firstInner() ).content )
+			.toBe( `${ wp.token( 'inner' ) } one` );
 
 		await page.keyboard.press( 'ControlOrMeta+z' );
 		await expect.poll( meta ).toBe( original );
