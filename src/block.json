@@ -13,6 +13,12 @@
 			"type": "string",
 			"default": "extra_content_area"
 		},
+		"allowedBlocks": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
 		"disallowedBlocks": {
 			"type": "array",
 			"default": [],
