@@ -139,8 +139,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	);
 	const [ localBlocks, setLocalBlocks ] = useState( () => storedBlocks );
 
-	// Only content and stored blocks may change the controlled tree; never
-	// re-parse in response to an unrelated entity-record render.
+	// The cache keeps the controlled tree stable across unrelated renders;
+	// selecting the primitive string detects meta edits even when core-data
+	// reuses its record/meta object.
 
 	// The last blocks this editor wrote, with the markup they serialized to.
 	const written = useRef( { content: null, blocks: null } );
@@ -152,25 +153,38 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const remember = ( markup, value ) => {
 		const cache = history.current;
 		cache.delete( markup );
-		cache.set( markup, value );
+		// The editor may mutate attributes on a block object after writing it.
+		// Keep an independent snapshot, including its client IDs, for undo.
+		cache.set( markup, JSON.parse( JSON.stringify( value ) ) );
 		if ( cache.size > 64 ) {
 			cache.delete( cache.keys().next().value );
 		}
 	};
 
 	const acknowledged = useRef( new WeakSet() );
-	const blocks = useMemo( () => {
+	const dispatched = useRef( new WeakSet() );
+	const registry = useRegistry();
+	// Do not memoize this choice: undo may change the live entity between
+	// renders with the same captured content/localBlocks dependencies. Block
+	// references remain stable because the cache is keyed by markup.
+	const blocks = ( () => {
+		const liveContent =
+			registry
+				.select( coreStore )
+				.getEditedEntityRecord( 'postType', postType, postId )?.meta?.[
+				metaKey
+			] || '';
 		if ( localBlocks ) {
 			const markup = __unstableSerializeAndClean( localBlocks );
 			if ( markup === content ) {
 				acknowledged.current.add( localBlocks );
 			}
-			// Before the dispatch becomes visible, keep the local tree. Once
-			// the entity has acknowledged it, an undo to other markup must
-			// take precedence, even if the local-clearing effect has not run.
+			// Before dispatch finishes, keep the local tree. After dispatch,
+			// only live entity markup can authorize it: undo may land before
+			// the local-clearing effect, even before the acknowledgement render.
 			if (
-				! acknowledged.current.has( localBlocks ) ||
-				markup === content
+				! dispatched.current.has( localBlocks ) ||
+				markup === liveContent
 			) {
 				return localBlocks;
 			}
@@ -183,16 +197,16 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		}
 		if ( content ) {
 			const result =
-				history.current.get( content ) ||
-				( content === written.current.content
+				content === written.current.content
 					? written.current.blocks
-					: parse( content ) );
-			remember( content, result );
+					: history.current.get( content ) || parse( content );
+			if ( ! history.current.has( content ) ) {
+				history.current.set( content, result );
+			}
 			return result;
 		}
 		return EMPTY_ARRAY;
-	}, [ localBlocks, storedBlocks, content ] );
-	const registry = useRegistry();
+	} )();
 
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );
@@ -265,6 +279,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			editEntityRecord( 'postType', postType, postId, edits, {
 				isCached: false,
 			} );
+			dispatched.current.add( newBlocks );
 		},
 		[
 			BLOCKS_KEY,
@@ -299,6 +314,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			editEntityRecord( 'postType', postType, postId, edits, {
 				isCached: true,
 			} );
+			dispatched.current.add( newBlocks );
 		},
 		[ BLOCKS_KEY, editEntityRecord, isStored, metaKey, postId, postType ]
 	);
