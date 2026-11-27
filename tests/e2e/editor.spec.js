@@ -421,6 +421,35 @@ test.describe( 'post editor, template preview', () => {
 		expect( dirty ).toBe( false );
 	} );
 
+	test( 'self-referential meta renders once, then RecursionError', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp, {
+			meta: {
+				extra_content_area: [
+					paragraph( wp.token( 'inner' ) ),
+					cabMarkup(),
+				].join( '\n\n' ),
+			},
+		} );
+		const areas = await openWithTemplate( admin, page, post.id, 2 );
+		const warning = editor.canvas.getByText(
+			'Block cannot be rendered inside itself.'
+		);
+		await expect( warning ).toHaveCount( 1 );
+		await expect(
+			editor.canvas.getByText( wp.token( 'inner' ) )
+		).toHaveCount( 1 );
+		// The outer area edits normally; the nested one has no inner blocks.
+		expect( areas.map( ( a ) => [ a.nested, a.inner.length ] ) ).toEqual( [
+			[ false, 2 ],
+			[ true, 0 ],
+		] );
+	} );
+
 	test( 'content-only mode shows the notice and no settings', async ( {
 		admin,
 		page,
