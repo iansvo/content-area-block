@@ -120,63 +120,79 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const postId = contextPostId ?? providerId;
 	const { metaKey } = attributes;
 	const BLOCKS_KEY = `${ metaKey }_blocks`;
-	const editedRecord = useSelect(
+	// Select the primitive markup, not the record/meta object: core-data may
+	// retain its reference while merging meta edits, leaving a memoized string
+	// frozen at the pre-edit value even though the entity has changed.
+	const { content, storedBlocks } = useSelect(
 		( select ) => {
-			const { getEditedEntityRecord } = select( 'core' );
-
-			return getEditedEntityRecord( 'postType', postType, postId );
+			const record = select( coreStore ).getEditedEntityRecord(
+				'postType',
+				postType,
+				postId
+			);
+			return {
+				content: record?.meta?.[ metaKey ] || '',
+				storedBlocks: record?.[ BLOCKS_KEY ],
+			};
 		},
-		[ postType, postId ]
+		[ postType, postId, metaKey, BLOCKS_KEY ]
 	);
-	const { meta } = editedRecord;
-	const content = useMemo( () => meta?.[ metaKey ] || '', [ meta, metaKey ] );
-	const [ localBlocks, setLocalBlocks ] = useState(
-		() => editedRecord?.[ BLOCKS_KEY ]
-	);
+	const [ localBlocks, setLocalBlocks ] = useState( () => storedBlocks );
 
-	// Depend on the stable `content` string and the stored blocks array — NOT
-	// the whole `editedRecord`, which `getEditedEntityRecord` hands back as a
-	// new reference on nearly every render. Depending on it re-ran
-	// `parse( content )` on each interaction, minting fresh inner-block
-	// clientIds that orphaned the current selection (WP 7.0 symptom: inner
-	// blocks visible in List View but impossible to select or edit).
-	const storedBlocks = editedRecord?.[ BLOCKS_KEY ];
+	// Only content and stored blocks may change the controlled tree; never
+	// re-parse in response to an unrelated entity-record render.
 
 	// The last blocks this editor wrote, with the markup they serialized to.
 	const written = useRef( { content: null, blocks: null } );
 
-	// The blocks shown while there is no `_blocks` edit, with that markup: the
-	// persisted baseline. Unlike core's transient `blocks` edit, `_blocks` is
-	// sent with the save and cleared from edits when the response arrives, so
-	// the first edit after loading or saving records an unset `_blocks` as its
-	// undo state. Undoing it restores only the meta string; handing back these
-	// same objects keeps the client IDs the undone selection refers to, so core
-	// (7.1+) puts the caret back. A re-parse minted new IDs: the caret was
-	// lost, typing went into the discarded tree and Enter threw in core's
-	// keydown handler. After a save the baseline is the blocks just written,
-	// which also keeps the block being edited (and the caret) on save.
-	const baseline = useRef( { content: null, blocks: null } );
-
-	const blocks = useMemo( () => {
-		// If we have local blocks from a recent edit, use those
-		if ( localBlocks ) {
-			return localBlocks;
+	// Save clears `_blocks` from entity edits, but undo can still reach any
+	// previously saved markup. Retain its original block objects and IDs.
+	// Limit the retained snapshots rather than keeping an entire editing session.
+	const history = useRef( new Map() );
+	const remember = ( markup, value ) => {
+		const cache = history.current;
+		cache.delete( markup );
+		cache.set( markup, value );
+		if ( cache.size > 64 ) {
+			cache.delete( cache.keys().next().value );
 		}
-		// Otherwise use stored blocks
-		if ( storedBlocks ) {
+	};
+
+	const acknowledged = useRef( new WeakSet() );
+	const blocks = useMemo( () => {
+		if ( localBlocks ) {
+			const markup = __unstableSerializeAndClean( localBlocks );
+			if ( markup === content ) {
+				acknowledged.current.add( localBlocks );
+			}
+			// Before the dispatch becomes visible, keep the local tree. Once
+			// the entity has acknowledged it, an undo to other markup must
+			// take precedence, even if the local-clearing effect has not run.
+			if (
+				! acknowledged.current.has( localBlocks ) ||
+				markup === content
+			) {
+				return localBlocks;
+			}
+		}
+		if (
+			storedBlocks &&
+			__unstableSerializeAndClean( storedBlocks ) === content
+		) {
 			return storedBlocks;
 		}
 		if ( content ) {
-			if ( content !== baseline.current.content ) {
-				baseline.current =
-					content === written.current.content
-						? written.current
-						: { content, blocks: parse( content ) };
-			}
-			return baseline.current.blocks;
+			const result =
+				history.current.get( content ) ||
+				( content === written.current.content
+					? written.current.blocks
+					: parse( content ) );
+			remember( content, result );
+			return result;
 		}
 		return EMPTY_ARRAY;
 	}, [ localBlocks, storedBlocks, content ] );
+	const registry = useRegistry();
 
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );
@@ -185,7 +201,6 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// after a render, so a keystroke can arrive at the previous render's
 	// callback. Compare against the live record, never this render's `content`:
 	// a stale copy made Backspace-after-a-keystroke look like "no change".
-	const registry = useRegistry();
 	const isStored = useCallback(
 		( serialized ) =>
 			serialized ===
@@ -203,10 +218,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// render; the block editor took that as an external change and replaced
 	// the inner blocks, losing the keystroke and the selection.
 	useEffect( () => {
-		if ( localBlocks && storedBlocks === localBlocks ) {
+		if (
+			localBlocks &&
+			( storedBlocks === localBlocks ||
+				( acknowledged.current.has( localBlocks ) &&
+					__unstableSerializeAndClean( localBlocks ) !== content ) )
+		) {
 			setLocalBlocks( null );
 		}
-	}, [ storedBlocks, localBlocks ] );
+	}, [ storedBlocks, localBlocks, content ] );
 
 	const onChange = useCallback(
 		( newBlocks, options ) => {
@@ -228,6 +248,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
+			remember( serializedContent, newBlocks );
 
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );
@@ -264,6 +285,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
+			remember( serializedContent, newBlocks );
 
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );

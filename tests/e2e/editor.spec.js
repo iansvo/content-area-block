@@ -290,6 +290,86 @@ test.describe( 'post editor, template preview', () => {
 		expect( ( await areaEdit() ).ids ).toEqual( typed.ids );
 	} );
 
+	for ( const saves of [ 1, 2 ] ) {
+		test( `undo across ${ saves } save(s) restores the original block identity and typing target`, async ( {
+			admin,
+			page,
+			editor,
+			wp,
+		} ) => {
+			const { post } = await postWithArea( wp );
+			await openWithTemplate( admin, page, post.id );
+			const meta = () =>
+				editedMeta( page, post.id, 'post', 'extra_content_area' );
+			const state = () =>
+				page.evaluate( ( id ) => {
+					const edits =
+						window.wp.data
+							.select( 'core' )
+							.getEntityRecordEdits( 'postType', 'post', id ) ||
+						{};
+					return {
+						ids: ( edits.extra_content_area_blocks || [] ).map(
+							( b ) => b.clientId
+						),
+						selection: edits.selection?.selectionStart?.clientId,
+					};
+				}, post.id );
+			const inner = async () =>
+				( await contentAreas( page ) )[ 0 ].inner[ 0 ];
+			await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+			await page.keyboard.press( 'End' );
+			await page.keyboard.type( ' A' );
+			await expect.poll( meta ).toContain( ' A' );
+			const original = await meta();
+			const originalIds = ( await state() ).ids;
+			expect( originalIds ).toHaveLength( 2 );
+			for ( let i = 0; i < saves; i++ ) {
+				await savePost( page );
+				await page.keyboard.type( ` ${ i === 0 ? 'B' : 'C' }` );
+				await expect
+					.poll( meta )
+					.toContain( i === 0 ? ' A B' : ' A B C' );
+				await expect
+					.poll( async () => ( await inner() ).content )
+					.toBe(
+						`${ wp.token( 'inner' ) } A${ i === 0 ? ' B' : ' B C' }`
+					);
+			}
+			for ( let i = 0; i < saves; i++ ) {
+				await page.keyboard.press( 'ControlOrMeta+z' );
+				const text = `${ wp.token( 'inner' ) } A${
+					i < saves - 1 ? ' B' : ''
+				}`;
+				await expect
+					.poll( async () => ( await inner() ).content )
+					.toBe( text );
+			}
+			await expect.poll( meta ).toBe( original );
+			expect( await state() ).toEqual( {
+				ids: [],
+				selection: originalIds[ 0 ],
+			} );
+			if ( cellWp() < 7.1 ) {
+				await expect
+					.poll(
+						async () => ( await selectedBlock( page ) )?.clientId
+					)
+					.not.toBe( ( await inner() ).clientId );
+				return;
+			}
+			await expect
+				.poll( async () => ( await selectedBlock( page ) )?.clientId )
+				.toBe( ( await inner() ).clientId );
+			await page.keyboard.type( ' restored' );
+			await expect.poll( meta ).toContain( ' A restored' );
+			expect( ( await inner() ).content ).toBe(
+				`${ wp.token( 'inner' ) } A restored`
+			);
+			expect( ( await state() ).ids ).toEqual( originalIds );
+		} );
+	}
+
 	test( 'Enter then typing keeps every keystroke in the new block', async ( {
 		admin,
 		page,
