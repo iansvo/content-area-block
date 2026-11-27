@@ -134,6 +134,13 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// IDs, replacing the block being edited and dropping the caret on save.
 	const written = useRef( { content: null, blocks: null } );
 
+	// The blocks last parsed from meta, with that markup. Undoing the first
+	// edit restores an unset `_blocks` edit; handing back these same objects
+	// keeps the client IDs the undone selection refers to, so core (7.1+) puts
+	// the caret back. A re-parse minted new IDs: the caret was lost, typing
+	// went nowhere and Enter threw in core's keydown handler.
+	const parsed = useRef( { content: null, blocks: null } );
+
 	const blocks = useMemo( () => {
 		// If we have local blocks from a recent edit, use those
 		if ( localBlocks ) {
@@ -147,7 +154,10 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			return written.current.blocks;
 		}
 		if ( content ) {
-			return parse( content );
+			if ( content !== parsed.current.content ) {
+				parsed.current = { content, blocks: parse( content ) };
+			}
+			return parsed.current.blocks;
 		}
 		return EMPTY_ARRAY;
 	}, [ localBlocks, storedBlocks, content ] );
