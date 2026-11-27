@@ -1,0 +1,20 @@
+{
+	"name": "iansvo/content-area-block",
+	"description": "Development tooling for the Content Area Block plugin (PHP lint). Not shipped.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"require-dev": {
+		"dealerdirect/phpcodesniffer-composer-installer": "1.1.2",
+		"phpcompatibility/phpcompatibility-wp": "2.1.7",
+		"squizlabs/php_codesniffer": "3.13.4",
+		"wp-coding-standards/wpcs": "3.2.0"
+	},
+	"config": {
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		}
+	},
+	"scripts": {
+		"lint": "phpcs"
+	}
+}

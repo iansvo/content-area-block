@@ -1,0 +1,5 @@
+#!/bin/sh
+# Build, then the full suite on WordPress 7.2. A failing test refuses the push.
+# `--no-verify` is reserved for Ian; see CONTRIBUTING.md.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+exec node tests/bin/hooks.mjs pre-push

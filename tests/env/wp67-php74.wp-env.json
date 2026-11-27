@@ -1,0 +1,20 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/wp-env.json",
+	"core": "https://wordpress.org/wordpress-6.7.12.zip",
+	"phpVersion": "7.4",
+	"port": 8961,
+	"testsEnvironment": false,
+	"plugins": [],
+	"themes": [
+		"https://downloads.wordpress.org/theme/ollie.1.4.9.zip"
+	],
+	"mappings": {
+		"wp-content/plugins/content-area-block": ".",
+		"wp-content/mu-plugins": "./tests/support/mu-plugins"
+	},
+	"config": {
+		"WP_DEBUG": true,
+		"WP_DEBUG_DISPLAY": true,
+		"SCRIPT_DEBUG": true
+	}
+}

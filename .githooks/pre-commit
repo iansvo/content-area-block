@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lint staged JS and PHP. Installed by `npm install` (prepare → core.hooksPath).
+# `--no-verify` is reserved for Ian; see CONTRIBUTING.md.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+exec node tests/bin/hooks.mjs pre-commit

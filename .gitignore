@@ -7,3 +7,6 @@ vendor
 .DS_Store
 *.zip
 /svn-assets
+tests/artifacts/
+.wp-env.override.json
+tests/env/*.override.json

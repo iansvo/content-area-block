@@ -10,14 +10,31 @@
 		"build": "wp-scripts build",
 		"format": "wp-scripts format",
 		"lint:css": "wp-scripts lint-style",
-		"lint:js": "wp-scripts lint-js",
+		"lint:js": "wp-scripts lint-js src tests --ext .js,.mjs",
+		"lint:php": "phpcs",
 		"packages-update": "wp-scripts packages-update",
-		"plugin-zip": "wp-scripts plugin-zip",
+		"plugin-zip": "node tests/bin/release-gate.mjs && wp-scripts build && wp-scripts plugin-zip",
+		"preversion": "node tests/bin/release-gate.mjs",
+		"prepare": "node tests/bin/hooks.mjs install",
 		"start": "wp-scripts start",
+		"test:e2e": "node tests/bin/run.mjs e2e",
+		"test:php": "node tests/bin/run.mjs php",
+		"test:matrix": "node tests/bin/matrix.mjs",
+		"env": "node tests/bin/env.mjs",
 		"wp-env": "wp-env"
 	},
 	"devDependencies": {
-		"@wordpress/env": "^10.26.0",
-		"@wordpress/scripts": "^30.15.0"
+		"@playwright/test": "1.65.1",
+		"@wordpress/e2e-test-utils-playwright": "3.3.0",
+		"@wordpress/env": "12.2.0",
+		"@wordpress/scripts": "30.15.0"
+	},
+	"files": [
+		"build/",
+		"content-area-block.php",
+		"readme.txt"
+	],
+	"engines": {
+		"node": ">=22.19.0"
 	}
 }

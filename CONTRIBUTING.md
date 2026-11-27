@@ -1,0 +1,55 @@
+# Contributing to Content Area Block
+
+## Setup
+
+```sh
+npm install        # also installs the git hooks (prepare → core.hooksPath=.githooks)
+                   # and runs `composer install` for PHP lint if composer is available
+npm run build
+```
+
+Requires Node 22.19+ (24 recommended), Docker (for `wp-env`), PHP and Composer (for the pre-commit PHP lint).
+
+## Tests
+
+Everything runs against real WordPress in Docker through `wp-env`. There is no CI: the git hooks and a release stamp are the gate.
+
+| Command | What it does |
+| --- | --- |
+| `npm run test:e2e` | Playwright suite against one matrix cell (default WordPress 7.2, PHP 8.3) |
+| `npm run test:php` | PHP integration tests inside the same cell (`tests/php/`) |
+| `npm run test:matrix` | Every cell, PHP + E2E; on a fully green run writes the release stamp for `HEAD` |
+| `npm run env -- start\|stop\|destroy\|url` | Manage one cell's environment |
+
+Select a cell with `CAB_WP=6.7|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
+
+| Cell | Core | PHP | URL |
+| --- | --- | --- | --- |
+| `wp67-php74` | 6.7.12 | 7.4 | http://localhost:8961 |
+| `wp67-php83` | 6.7.12 | 8.3 | http://localhost:8962 |
+| `wp71-php83` | 7.1.5 | 8.3 | http://localhost:8963 |
+| `wp72-php83` | 7.2-RC3 (swap to GA when released) | 8.3 | http://localhost:8964 |
+
+Configs live in `tests/env/<cell>.wp-env.json`. Paths in them resolve from the repository root, which is where the scripts run `wp-env`. Artifacts (results, traces, logs, the stamp) go to `tests/artifacts/`, which is ignored.
+
+Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"`. `CAB_NO_START=1` reuses a running cell without restarting it.
+
+### Rules for tests
+
+- Each test creates its own posts, templates, users and meta through REST (`tests/e2e/support/fixtures.js` → `wp`) and deletes them afterwards. There is no shared state and no ordering.
+- No `waitForTimeout`. Wait on store state or DOM state with `expect.poll` or locators.
+- Every page is guarded: an uncaught page error, a block validation failure or a block crash boundary fails the test.
+- No tests of React internals and no whole-DOM snapshots. A test has to be able to fail. Check it by breaking the behaviour it covers.
+
+## Git hooks
+
+- **pre-commit:** ESLint on staged JS, `php -l` plus PHPCS (`phpcs.xml.dist`) on staged PHP.
+- **pre-push:** build, then the full suite on WordPress 7.2. A failing test refuses the push.
+
+**`--no-verify` is reserved for Ian.** Agents and contributors never use it. A hook that is wrong gets fixed in its own commit instead of skipped.
+
+## Releasing
+
+`npm run plugin-zip` and `npm version` run `tests/bin/release-gate.mjs` first. The gate refuses unless `tests/artifacts/release-stamp.json` exists, names the exact `HEAD` commit, records every matrix cell green with zero retries, and the tracked tree is clean. Run `npm run test:matrix` on the commit you intend to ship.
+
+The WordPress.org SVN release is a manual step and stays Ian's.
