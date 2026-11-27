@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, cellName, cellConfig } from './cells.mjs';
-import { start, cli } from './env.mjs';
+import { start, cli, assertCore } from './env.mjs';
 
 export function runCell( name, what, extra = [] ) {
 	const { baseURL } = cellConfig( name );
@@ -24,6 +24,8 @@ export function runCell( name, what, extra = [] ) {
 
 	if ( ! process.env.CAB_NO_START ) {
 		start( name );
+	} else {
+		assertCore( name );
 	}
 
 	let ok = true;

@@ -40,3 +40,17 @@ export function cellConfig( name ) {
 	const json = JSON.parse( fs.readFileSync( file, 'utf8' ) );
 	return { file, json, baseURL: `http://localhost:${ json.port }` };
 }
+
+/**
+ * The core version a cell is pinned to, from its zip URL
+ * (wordpress-6.7.12.zip -> "6.7.12", wordpress-7.2-RC3.zip -> "7.2-RC3").
+ */
+export function pinnedCore( name ) {
+	const match = /wordpress-([^/]+)\.zip$/.exec(
+		cellConfig( name ).json.core
+	);
+	if ( ! match ) {
+		throw new Error( `Cannot read the pinned core version for ${ name }` );
+	}
+	return match[ 1 ];
+}
