@@ -226,6 +226,50 @@ test.describe( 'the main query around a Query Loop', () => {
 			`data-cab-filter="post:${ post.id };key:extra_content_area;raw:blocks;block:iansvo/content-area;loop:in"`
 		);
 	} );
+
+	test( 'a Query Loop never exposes locked post meta without a cookie', async ( {
+		wp,
+		playwright,
+		baseURL,
+	} ) => {
+		const secret = wp.token( 'loop-secret' );
+		const search = wp.token( 'locked-search' );
+		const locked = await wp.post( {
+			title: search,
+			password: 'cab-e2e-loop',
+			meta: { extra_content_area: paragraph( secret ) },
+		} );
+		const template = await wp.template(
+			LOOP(
+				{
+					query: {
+						postType: 'post',
+						include: [ locked.id ],
+						inherit: false,
+					},
+				},
+				`<!-- wp:post-title /-->\n${ cabMarkup() }`
+			)
+		);
+		const host = await wp.post( { template: template.slug } );
+		const { html } = await visit( playwright, baseURL, host.link );
+		expect( html ).toContain( `post-${ locked.id }` );
+		expect( html ).not.toContain( secret );
+		const context = await playwright.request.newContext( {
+			baseURL,
+			storageState: { cookies: [], origins: [] },
+		} );
+		try {
+			await context.post( '/wp-login.php?action=postpass', {
+				form: { post_password: 'cab-e2e-loop' },
+			} );
+			const unlocked = await ( await context.get( host.link ) ).text();
+			expect( unlocked ).toContain( `post-${ locked.id }` );
+			expect( unlocked ).toContain( secret );
+		} finally {
+			await context.dispose();
+		}
+	} );
 } );
 
 /**
@@ -346,16 +390,11 @@ test.describe( 'front end', () => {
 		);
 	} );
 
-	// OPEN (reported, not fixed in this release): render() never checks
-	// post_password_required(), so the area's meta is shown to a visitor who
-	// sees only the password form for the post itself. Expected to fail until
-	// Ian decides; once fixed, Playwright flags it and this annotation goes.
-	test( 'a password-protected post does not show its area to a visitor without the password', async ( {
+	test( 'a password-protected post hides meta until the visitor unlocks it', async ( {
 		wp,
 		playwright,
 		baseURL,
 	} ) => {
-		test.fail( true, 'open: area meta leaks past the post password' );
 		const { post } = await bracketed( wp, {
 			meta: { extra_content_area: paragraph( wp.token( 'secret' ) ) },
 			password: 'cab-e2e',
@@ -364,5 +403,25 @@ test.describe( 'front end', () => {
 		expect( html ).toContain( 'post-password-form' );
 		expect( html ).not.toContain( wp.token( 'main' ) );
 		expect( html ).not.toContain( wp.token( 'secret' ) );
+
+		const context = await playwright.request.newContext( {
+			baseURL,
+			storageState: { cookies: [], origins: [] },
+		} );
+		try {
+			const unlocked = await context.post(
+				'/wp-login.php?action=postpass',
+				{
+					form: { post_password: 'cab-e2e' },
+				}
+			);
+			expect( unlocked.status() ).toBeLessThan( 400 );
+			const response = await context.get( post.link );
+			const unlockedHtml = await response.text();
+			expect( unlockedHtml ).toContain( wp.token( 'secret' ) );
+			expect( unlockedHtml ).toContain( wp.token( 'main' ) );
+		} finally {
+			await context.dispose();
+		}
 	} );
 } );

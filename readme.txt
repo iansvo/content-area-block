@@ -29,7 +29,7 @@ If you want to disable this meta key's registration, add the following to your t
 add_filter( 'content_area_block_register_default_meta', '__return_false' );
 `
 
-For advanced users, there is also a filter for the entire block's output. See the below snippet from render.php:
+For advanced users, there is also a filter for the entire block's output. See the below snippet from the render() callback in content-area-block.php:
 
 `
 <?php
@@ -80,6 +80,7 @@ If you're using wp-env to run the plugin...
 * Fixed: after saving, the post still showed unsaved changes (WordPress 7.1 and later), and the inner blocks were replaced, moving the cursor.
 * Fixed: changing two Content Areas at the same moment could undo the first change.
 * Fixed: after Undo inside a Content Area the cursor was lost, so typing went nowhere (WordPress 7.1 and later).
+* Fixed: password-protected posts no longer expose Content Area meta before the password is entered.
 
 = 1.0.3 =
 * Fixed: in the WordPress 7.0 page editor, blocks inside the Content Area could not be selected or edited (they only appeared in the List View). The meta-backed inner blocks are now kept stable across re-renders, so their client IDs no longer regenerate on every interaction.

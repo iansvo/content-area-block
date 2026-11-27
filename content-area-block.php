@@ -81,7 +81,7 @@ function render( $attributes, $content, $block ) {
 
 	$block_post_id = $block->context['postId'] ?? get_the_ID();
 
-	if ( ! $block_post_id ) {
+	if ( ! $block_post_id || post_password_required( $block_post_id ) ) {
 		return '';
 	}
 
