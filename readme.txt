@@ -1,13 +1,13 @@
 === Content Area Block ===
 Contributors:      iansvo
 Tags:              block, fse, site-editor, content, template
-Tested up to:      7.0
-Stable tag:        1.0.3
+Tested up to:      7.2
+Stable tag:        1.1.0
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 Repository URI:    https://github.com/iansvo/content-area-block
 
-Adds a block content area to a site editor template and stores the blocks in a specified meta field. By default, the plugin will add a new meta field called `extra_content_area` for all post types which you can use to store the block markup. 
+Adds a block content area to a site editor template and stores its blocks in a post meta field.
 
 == Description ==
 
@@ -70,6 +70,15 @@ If you're using wp-env to run the plugin...
 2. Run `npm run start` to watch for file changes.
 
 == Changelog ==
+
+= 1.1.0 =
+* Tested with WordPress 7.2. Still supports WordPress 6.7 and later.
+* Fixed: a Content Area whose meta contains itself no longer recurses on the front end; it renders once and stops.
+* Fixed: inside a Query Loop, the editor preview showed the post's main content instead of the Content Area's meta.
+* Fixed: typing straight after pressing Enter inside a Content Area could lose keystrokes and the cursor.
+* Fixed: on WordPress 6.7 and 6.8, "Allowed Blocks" was ignored and every block could be inserted.
+* Fixed: after saving, the post still showed unsaved changes (WordPress 7.1 and later), and the inner blocks were replaced, moving the cursor.
+* Fixed: changing two Content Areas at the same moment could undo the first change.
 
 = 1.0.3 =
 * Fixed: in the WordPress 7.0 page editor, blocks inside the Content Area could not be selected or edited (they only appeared in the List View). The meta-backed inner blocks are now kept stable across re-renders, so their client IDs no longer regenerate on every interaction.

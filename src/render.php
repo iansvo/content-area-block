@@ -10,4 +10,8 @@
  * @package ContentAreaBlock
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 echo \IanSvo\ContentAreaBlock\render( $attributes, $content, $block ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
