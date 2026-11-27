@@ -6,7 +6,44 @@ const {
 	cabMarkup,
 	paragraph,
 	openWithTemplate,
+	contentAreas,
+	selectedBlock,
+	editedMeta,
+	savePost,
 } = require( './support/editor' );
+
+/**
+ * Insert a block with the slash inserter, from an empty paragraph inside the
+ * area. (The toolbar inserter targets the post content in template preview.)
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string}                          title Block title as listed.
+ */
+async function slashInsert( page, title ) {
+	await page.keyboard.type( `/${ title.toLowerCase() }` );
+	await page
+		.getByRole( 'listbox' )
+		.getByRole( 'option', { name: title, exact: true } )
+		.click();
+}
+
+/** Whether `name` may be inserted directly into the area. */
+async function canInsert( page, areaId, name ) {
+	return page.evaluate(
+		( [ id, block ] ) =>
+			window.wp.data
+				.select( 'core/block-editor' )
+				.canInsertBlockType( block, id ),
+		[ areaId, name ]
+	);
+}
+
+async function rawPost( wp, post, type = 'post' ) {
+	return wp.rest( {
+		path: `/wp/v2/${ type === 'page' ? 'pages' : 'posts' }/${ post.id }`,
+		params: { context: 'edit' },
+	} );
+}
 
 /** A post whose template holds post content plus one Content Area. */
 async function postWithArea( wp, { meta, type = 'post', areas } = {} ) {
@@ -50,5 +87,334 @@ test.describe( 'post editor, template preview', () => {
 		await expect(
 			editor.canvas.getByText( wp.token( 'inner' ) )
 		).toBeVisible();
+	} );
+
+	for ( const type of [ 'post', 'page' ] ) {
+		test( `${ type }: clicking selects inner blocks and client IDs stay stable`, async ( {
+			admin,
+			page,
+			editor,
+			wp,
+		} ) => {
+			const { post } = await postWithArea( wp, { type } );
+			const [ area ] = await openWithTemplate( admin, page, post.id );
+			const ids = area.inner.map( ( b ) => b.clientId );
+
+			await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+			expect( ( await selectedBlock( page ) )?.clientId ).toBe(
+				ids[ 0 ]
+			);
+
+			await editor.canvas.getByText( wp.token( 'heading' ) ).click();
+			expect( ( await selectedBlock( page ) )?.clientId ).toBe(
+				ids[ 1 ]
+			);
+			await page.keyboard.press( 'End' );
+			await page.keyboard.type( ' typed' );
+
+			await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+			const after = await selectedBlock( page );
+			expect( after?.clientId ).toBe( ids[ 0 ] );
+			const [ again ] = await contentAreas( page );
+			expect( again.inner.map( ( b ) => b.clientId ) ).toEqual( ids );
+			expect( again.inner[ 1 ].content ).toBe(
+				`${ wp.token( 'heading' ) } typed`
+			);
+		} );
+	}
+
+	test( 'typing, the real inserter and paste edit the meta; save and reload persist it, post_content untouched', async ( {
+		admin,
+		page,
+		editor,
+		pageUtils,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ` ${ wp.token( 'typed' ) }` );
+
+		await page.keyboard.press( 'Enter' );
+		await slashInsert( page, 'Heading' );
+		await page.keyboard.type( wp.token( 'inserted' ) );
+
+		await page.keyboard.press( 'Enter' );
+		pageUtils.setClipboardData( { plainText: wp.token( 'pasted' ) } );
+		await pageUtils.pressKeys( 'primary+v' );
+
+		const [ area ] = await contentAreas( page );
+		expect( area.inner.map( ( b ) => [ b.name, b.content ] ) ).toEqual( [
+			[
+				'core/paragraph',
+				`${ wp.token( 'inner' ) } ${ wp.token( 'typed' ) }`,
+			],
+			[ 'core/heading', wp.token( 'inserted' ) ],
+			[ 'core/paragraph', wp.token( 'pasted' ) ],
+			[ 'core/heading', wp.token( 'heading' ) ],
+		] );
+		const meta = await editedMeta(
+			page,
+			post.id,
+			'post',
+			'extra_content_area'
+		);
+		expect( meta ).toContain( wp.token( 'pasted' ) );
+
+		await savePost( page );
+		const saved = await rawPost( wp, post );
+		expect( saved.meta.extra_content_area ).toBe( meta );
+		expect( saved.content.raw ).toBe( paragraph( wp.token( 'main' ) ) );
+
+		const [ reloaded ] = await openWithTemplate( admin, page, post.id );
+		expect( reloaded.inner.map( ( b ) => b.content ) ).toEqual(
+			area.inner.map( ( b ) => b.content )
+		);
+		await editor.canvas.getByText( wp.token( 'pasted' ) ).click();
+		expect( ( await selectedBlock( page ) )?.content ).toBe(
+			wp.token( 'pasted' )
+		);
+	} );
+
+	test( 'Enter then typing keeps every keystroke in the new block', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.press( 'Enter' );
+		const created = await selectedBlock( page );
+		await page.keyboard.type( wp.token( 'next' ) );
+
+		const [ area ] = await contentAreas( page );
+		expect( area.inner.map( ( b ) => b.content ) ).toEqual( [
+			wp.token( 'inner' ),
+			wp.token( 'next' ),
+			wp.token( 'heading' ),
+		] );
+		expect( area.inner[ 1 ].clientId ).toBe( created.clientId );
+		expect( ( await selectedBlock( page ) )?.clientId ).toBe(
+			created.clientId
+		);
+	} );
+
+	test( 'undo and redo across typing and block insert/remove', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const original = await meta();
+		const undo = page.getByRole( 'button', { name: 'Undo', exact: true } );
+		const redo = page.getByRole( 'button', { name: 'Redo', exact: true } );
+		const inner = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => b.content );
+
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' typed' );
+		const typed = await meta();
+		expect( typed ).toContain( `${ wp.token( 'inner' ) } typed` );
+
+		await undo.click();
+		await expect.poll( meta ).toBe( original );
+		await redo.click();
+		await expect.poll( meta ).toBe( typed );
+
+		// Insert, undo, redo.
+		await editor.canvas.getByText( wp.token( 'heading' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.press( 'Enter' );
+		await slashInsert( page, 'Quote' );
+		const names = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => b.name );
+		await expect
+			.poll( names )
+			.toEqual( [ 'core/paragraph', 'core/heading', 'core/quote' ] );
+		await undo.click();
+		await expect.poll( names ).not.toContain( 'core/quote' );
+		await redo.click();
+		await expect.poll( names ).toContain( 'core/quote' );
+
+		// Remove, undo.
+		await editor.canvas.getByText( wp.token( 'heading' ) ).click();
+		await editor.clickBlockOptionsMenuItem( 'Delete' );
+		await expect.poll( inner ).not.toContain( wp.token( 'heading' ) );
+		await undo.click();
+		await expect.poll( inner ).toContain( wp.token( 'heading' ) );
+	} );
+
+	test( 'an empty area shows the default paragraph', async ( {
+		admin,
+		page,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp, { meta: {} } );
+		await openWithTemplate( admin, page, post.id );
+		await expect
+			.poll( async () =>
+				( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => [
+					b.name,
+					b.content,
+				] )
+			)
+			.toEqual( [ [ 'core/paragraph', '' ] ] );
+	} );
+
+	test( 'two areas with different meta keys edit independently', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp, {
+			areas: [ cabMarkup(), cabMarkup( { metaKey: 'cab_e2e_second' } ) ],
+			meta: {
+				extra_content_area: paragraph( wp.token( 'first' ) ),
+				cab_e2e_second: paragraph( wp.token( 'second' ) ),
+			},
+		} );
+		const areas = await openWithTemplate( admin, page, post.id, 2 );
+		expect( areas.map( ( a ) => a.inner[ 0 ]?.content ) ).toEqual( [
+			wp.token( 'first' ),
+			wp.token( 'second' ),
+		] );
+
+		await editor.canvas.getByText( wp.token( 'second' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' edited' );
+		await savePost( page );
+
+		const saved = await rawPost( wp, post );
+		expect( saved.meta.extra_content_area ).toBe(
+			paragraph( wp.token( 'first' ) )
+		);
+		expect( saved.meta.cab_e2e_second ).toBe(
+			paragraph( `${ wp.token( 'second' ) } edited` )
+		);
+	} );
+
+	const FILTERS = [
+		{
+			label: 'allow mode offers only the allowed blocks, plus paragraph',
+			attrs: { blockFilter: 'allow', allowedBlocks: [ 'core/heading' ] },
+			offered: [ 'Heading', 'Paragraph' ],
+			refused: [
+				[ 'core/list', 'List' ],
+				[ 'core/quote', 'Quote' ],
+			],
+		},
+		{
+			label: 'disallow mode hides the disallowed blocks but never paragraph',
+			attrs: {
+				blockFilter: 'disallow',
+				disallowedBlocks: [ 'core/heading', 'core/paragraph' ],
+			},
+			offered: [ 'Paragraph', 'List', 'Quote' ],
+			refused: [ [ 'core/heading', 'Heading' ] ],
+		},
+	];
+	for ( const { label, attrs, offered, refused } of FILTERS ) {
+		test( label, async ( { admin, page, editor, wp } ) => {
+			const { post } = await postWithArea( wp, {
+				areas: [ cabMarkup( attrs ) ],
+				meta: { extra_content_area: paragraph( wp.token( 'inner' ) ) },
+			} );
+			const [ area ] = await openWithTemplate( admin, page, post.id );
+			await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+			await page.keyboard.press( 'End' );
+			await page.keyboard.press( 'Enter' );
+			const options = page.getByRole( 'listbox' ).getByRole( 'option' );
+			// The slash inserter never lists the current block's own type, so
+			// paragraph is checked through canInsertBlockType below only.
+			for ( const title of offered.filter(
+				( t ) => t !== 'Paragraph'
+			) ) {
+				await page.keyboard.type( `/${ title.toLowerCase() }` );
+				await expect(
+					options.filter( { hasText: new RegExp( `^${ title }$` ) } ),
+					`slash inserter offers ${ title }`
+				).toHaveCount( 1 );
+				for ( let i = 0; i <= title.length; i++ ) {
+					await page.keyboard.press( 'Backspace' );
+				}
+			}
+			for ( const [ name, title ] of refused ) {
+				expect(
+					await canInsert( page, area.clientId, name ),
+					title
+				).toBe( false );
+			}
+			for ( const title of offered ) {
+				const name = `core/${ title.toLowerCase() }`;
+				expect(
+					await canInsert( page, area.clientId, name ),
+					title
+				).toBe( true );
+			}
+		} );
+	}
+
+	// OPEN DEFECT (see the report, evidence/dirty-after-save): on WP 7.1+ the
+	// `<metaKey>_blocks` edit survives the save, so the post stays dirty. This
+	// is expected to fail there; once fixed, Playwright reports it and the
+	// annotation has to go.
+	test( 'the post is clean after saving', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		test.fail(
+			! /^wp67-/.test( process.env.CAB_CELL || '' ),
+			'open defect: post stays dirty after save on WP 7.1+'
+		);
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' edited' );
+		await savePost( page );
+		expect(
+			await page.evaluate( () =>
+				window.wp.data.select( 'core/editor' ).isEditedPostDirty()
+			)
+		).toBe( false );
+	} );
+
+	test( 'content-only mode shows the notice and no settings', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp );
+		const [ area ] = await openWithTemplate( admin, page, post.id );
+		expect( area.editingMode ).toBe( 'contentOnly' );
+
+		await page.evaluate(
+			( id ) =>
+				window.wp.data
+					.dispatch( 'core/block-editor' )
+					.selectBlock( id ),
+			area.clientId
+		);
+		await editor.openDocumentSettingsSidebar();
+		const sidebar = page.getByRole( 'region', { name: 'Editor settings' } );
+		await sidebar.getByRole( 'tab', { name: 'Block' } ).click();
+		await expect(
+			sidebar.getByRole( 'heading', { name: 'Content Only Mode' } )
+		).toBeVisible();
+		await expect( sidebar.getByLabel( 'Meta Key' ) ).toHaveCount( 0 );
 	} );
 } );

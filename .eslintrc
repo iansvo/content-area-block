@@ -1,5 +1,6 @@
 {
 	"root": true,
+	"ignorePatterns": [ "build/**", "tests/artifacts/**" ],
 	"extends": [ "plugin:@wordpress/eslint-plugin/recommended" ],
 	"overrides": [
 		{

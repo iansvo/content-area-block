@@ -112,18 +112,37 @@ async function editedMeta( page, postId, postType, key ) {
 	);
 }
 
+/**
+ * Save through the editor and wait for the request to finish without error.
+ * Waits on the save, not on a clean post: whether the post is clean afterwards
+ * is asserted by its own test.
+ *
+ * @param {import('@playwright/test').Page} page
+ */
 async function savePost( page ) {
-	await page.evaluate( () =>
-		window.wp.data.dispatch( 'core/editor' ).savePost()
-	);
-	await expect
-		.poll( () =>
-			page.evaluate( () => {
-				const s = window.wp.data.select( 'core/editor' );
-				return ! s.isSavingPost() && ! s.isEditedPostDirty();
-			} )
-		)
-		.toBe( true );
+	const result = await page.evaluate( async () => {
+		const editor = window.wp.data.select( 'core/editor' );
+		await window.wp.data.dispatch( 'core/editor' ).savePost();
+		const id = editor.getCurrentPostId();
+		const type = editor.getCurrentPostType();
+		const error = window.wp.data
+			.select( 'core' )
+			.getLastEntitySaveError( 'postType', type, id );
+		const edits =
+			window.wp.data
+				.select( 'core' )
+				.getEntityRecordEdits( 'postType', type, id ) || {};
+		return {
+			error: error ? String( error.message || error ) : null,
+			saving: editor.isSavingPost(),
+			unsavedMeta: 'meta' in edits,
+		};
+	} );
+	expect( result ).toEqual( {
+		error: null,
+		saving: false,
+		unsavedMeta: false,
+	} );
 }
 
 /** Undo/redo through the same store action the toolbar buttons dispatch. */
