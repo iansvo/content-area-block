@@ -192,10 +192,10 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
-				meta: {
-					...meta,
-					[ metaKey ]: serializedContent,
-				},
+				// Only this key: core-data merges `meta` edits into the record
+				// at dispatch time. Spreading this render's copy of `meta` let
+				// a second area changed in the same tick revert the first.
+				meta: { [ metaKey ]: serializedContent },
 			};
 
 			editEntityRecord( 'postType', postType, postId, edits, {
@@ -207,7 +207,6 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			blocks,
 			content,
 			editEntityRecord,
-			meta,
 			metaKey,
 			postId,
 			postType,
@@ -228,25 +227,14 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
-				meta: {
-					...meta,
-					[ metaKey ]: serializedContent,
-				},
+				meta: { [ metaKey ]: serializedContent },
 			};
 
 			editEntityRecord( 'postType', postType, postId, edits, {
 				isCached: true,
 			} );
 		},
-		[
-			BLOCKS_KEY,
-			content,
-			editEntityRecord,
-			meta,
-			metaKey,
-			postId,
-			postType,
-		]
+		[ BLOCKS_KEY, content, editEntityRecord, metaKey, postId, postType ]
 	);
 
 	return { blocks, onChange, onInput };
