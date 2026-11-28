@@ -100,6 +100,55 @@ export function useNoRecursiveRenders( uniqueId, blockName = '' ) {
 
 const EMPTY_ARRAY = [];
 
+// Block trees by the markup they serialize to, so a markup that comes back
+// (undo, redo, a re-render) gets its original blocks and client IDs instead
+// of a re-parse. Two tiers, one insertion policy (`cacheBlocks`):
+// - `inputs`: every other markup, mostly onInput keystrokes. Small and
+//   rolling; a typing burst only needs its latest few.
+// - `pinned`: markups undo can return to. That is the persisted value (load
+//   and each save: the first edit after a save undoes to it) and every
+//   onChange value (each starts an undo level). Cached input edits collapse
+//   into one undo level, so typing must never evict these. Bounded too, but
+//   far beyond any realistic undo depth.
+const INPUT_LIMIT = 64;
+const PINNED_LIMIT = 500;
+
+/**
+ * Insert or refresh `markup` in the cache. The only writer of either tier.
+ *
+ * @param {{inputs: Map, pinned: Map}} cache
+ * @param {string}                     markup
+ * @param {Array}                      blocks
+ * @param {Object}                     options
+ * @param {boolean}                    options.pin      Keep for undo.
+ * @param {boolean}                    options.snapshot Store a deep copy.
+ * @return {Array} The stored blocks.
+ */
+function cacheBlocks(
+	cache,
+	markup,
+	blocks,
+	{ pin = false, snapshot = false }
+) {
+	// The editor may mutate attributes on a block object after writing it;
+	// a snapshot keeps the written value, client IDs included, for undo.
+	const value = snapshot ? JSON.parse( JSON.stringify( blocks ) ) : blocks;
+	// Once pinned, a markup stays pinned.
+	const tier = pin || cache.pinned.has( markup ) ? 'pinned' : 'inputs';
+	const map = cache[ tier ];
+	cache.inputs.delete( markup );
+	cache.pinned.delete( markup );
+	map.set( markup, value );
+	if ( map.size > ( tier === 'pinned' ? PINNED_LIMIT : INPUT_LIMIT ) ) {
+		map.delete( map.keys().next().value );
+	}
+	return value;
+}
+
+function cachedBlocks( cache, markup ) {
+	return cache.pinned.get( markup ) || cache.inputs.get( markup );
+}
+
 /**
  * The block editor passes the selection with every change, as core's
  * useEntityBlockEditor records it: in the same edit as the blocks, so the
@@ -123,7 +172,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// Select the primitive markup, not the record/meta object: core-data may
 	// retain its reference while merging meta edits, leaving a memoized string
 	// frozen at the pre-edit value even though the entity has changed.
-	const { content, storedBlocks } = useSelect(
+	const { content, storedBlocks, persisted } = useSelect(
 		( select ) => {
 			const record = select( coreStore ).getEditedEntityRecord(
 				'postType',
@@ -133,6 +182,13 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			return {
 				content: record?.meta?.[ metaKey ] || '',
 				storedBlocks: record?.[ BLOCKS_KEY ],
+				// The saved record, without edits: what load and save set.
+				persisted:
+					select( coreStore ).getEntityRecord(
+						'postType',
+						postType,
+						postId
+					)?.meta?.[ metaKey ] || '',
 			};
 		},
 		[ postType, postId, metaKey, BLOCKS_KEY ]
@@ -147,19 +203,19 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const written = useRef( { content: null, blocks: null } );
 
 	// Save clears `_blocks` from entity edits, but undo can still reach any
-	// previously saved markup. Retain its original block objects and IDs.
-	// Limit the retained snapshots rather than keeping an entire editing session.
-	const history = useRef( new Map() );
-	const remember = ( markup, value ) => {
-		const cache = history.current;
-		cache.delete( markup );
-		// The editor may mutate attributes on a block object after writing it.
-		// Keep an independent snapshot, including its client IDs, for undo.
-		cache.set( markup, JSON.parse( JSON.stringify( value ) ) );
-		if ( cache.size > 64 ) {
-			cache.delete( cache.keys().next().value );
+	// previously saved markup. Retain its original block objects and IDs
+	// (see `cacheBlocks` for what is kept and for how long).
+	const history = useRef( { inputs: new Map(), pinned: new Map() } );
+
+	// Pin the persisted markup on load and after every save. The tree is
+	// whatever the cache holds for it: written just before the save, or
+	// parsed on load by the render path below.
+	useEffect( () => {
+		const blocks = cachedBlocks( history.current, persisted );
+		if ( persisted && blocks ) {
+			cacheBlocks( history.current, persisted, blocks, { pin: true } );
 		}
-	};
+	}, [ persisted ] );
 
 	const acknowledged = useRef( new WeakSet() );
 	const dispatched = useRef( new WeakSet() );
@@ -196,14 +252,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			return storedBlocks;
 		}
 		if ( content ) {
-			const result =
-				content === written.current.content
-					? written.current.blocks
-					: history.current.get( content ) || parse( content );
-			if ( ! history.current.has( content ) ) {
-				history.current.set( content, result );
+			if ( content === written.current.content ) {
+				return written.current.blocks;
 			}
-			return result;
+			return (
+				cachedBlocks( history.current, content ) ||
+				cacheBlocks( history.current, content, parse( content ), {
+					pin: content === persisted,
+				} )
+			);
 		}
 		return EMPTY_ARRAY;
 	} )();
@@ -262,7 +319,11 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
-			remember( serializedContent, newBlocks );
+			// A persistent change starts an undo level: keep it for undo.
+			cacheBlocks( history.current, serializedContent, newBlocks, {
+				pin: true,
+				snapshot: true,
+			} );
 
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );
@@ -300,7 +361,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				return;
 			}
 			written.current = { content: serializedContent, blocks: newBlocks };
-			remember( serializedContent, newBlocks );
+			cacheBlocks( history.current, serializedContent, newBlocks, {
+				snapshot: true,
+			} );
 
 			// Set local blocks immediately for UI responsiveness
 			setLocalBlocks( newBlocks );
