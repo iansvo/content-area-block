@@ -42,6 +42,12 @@ Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"
 - The non-editor Query Loop branch displays a neutral “Content Area” label, not meta. Stock contributor/author users cannot edit another author's posts through REST `context=edit`; WordPress's Query Loop editor requests that context, so their preview cannot acquire those posts' private meta. The branch is a defensive fallback for alternative editors or custom permissions, not a route for viewing another author's meta. Evidence: `tests/artifacts/evidence/defect2-non-editor/` and `tests/e2e/query-loop.spec.js`.
 - No tests of React internals and no whole-DOM snapshots. A test has to be able to fail. Check it by breaking the behaviour it covers.
 
+### Undo and block identity
+
+Core keeps its `blocks` and `selection` as transient entity edits; saving does not clear them. Core-data cannot extend another entity's transient properties through `addEntities`: it appends a config rather than merging it. Do not mutate the shared post-type config or duplicate it to change save behavior.
+
+Content Area keeps its existing bounded per-editor identity cache. Undo restores the meta markup independently of that cache. If a paragraph is deleted and recreated with identical markup, the new IDs can replace the cached IDs for the original. After more than 500 other pinned values the cache can also forget a baseline that WordPress can still undo to. In either case the text can be restored without restoring the caret; click into the restored paragraph before typing if needed. `saved-undo.spec.js` exercises both cases against Content Area and template-preview `core/post-content`.
+
 ## Git hooks
 
 - **pre-commit:** ESLint on staged JS, `php -l` plus PHPCS (`phpcs.xml.dist`) on staged PHP.

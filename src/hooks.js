@@ -108,8 +108,12 @@ const EMPTY_ARRAY = [];
 // - `pinned`: markups undo can return to. That is the persisted value (load
 //   and each save: the first edit after a save undoes to it) and every
 //   onChange value (each starts an undo level). Cached input edits collapse
-//   into one undo level, so typing must never evict these. Bounded too, but
-//   far beyond any realistic undo depth.
+//   into one undo level, so distinct input markup must not evict these.
+// Equal markup shares one slot even when the client IDs differ, and the
+// pin limit can evict a tree that core can still undo to. The serialized
+// text remains authoritative, but the caret may no longer map to a block.
+// Core-data's addEntities appends configs; it cannot extend the transient
+// edits of an existing post type.
 const INPUT_LIMIT = 64;
 const PINNED_LIMIT = 500;
 
