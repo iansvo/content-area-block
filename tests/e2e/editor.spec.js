@@ -370,6 +370,80 @@ test.describe( 'post editor, template preview', () => {
 		} );
 	}
 
+	test( 'undo to a saved baseline after more typing than the input cache holds keeps its identity', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		// Each keystroke is an onInput write of a distinct markup. The rolling
+		// input cache holds 64 of them, so typing past that after a save used
+		// to evict the saved baseline; the single undo (cached input edits
+		// collapse into one undo level) then re-parsed it with new client IDs.
+		// Real keystrokes, not store dispatches.
+		const KEYS = 100;
+		const { post } = await postWithArea( wp );
+		await openWithTemplate( admin, page, post.id );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const state = () =>
+			page.evaluate( ( id ) => {
+				const edits =
+					window.wp.data
+						.select( 'core' )
+						.getEntityRecordEdits( 'postType', 'post', id ) || {};
+				return {
+					ids: ( edits.extra_content_area_blocks || [] ).map(
+						( b ) => b.clientId
+					),
+					selection: edits.selection?.selectionStart?.clientId,
+				};
+			}, post.id );
+		const inner = async () =>
+			( await contentAreas( page ) )[ 0 ].inner[ 0 ];
+		const text = `${ wp.token( 'inner' ) } A`;
+
+		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.type( ' A' );
+		await expect.poll( meta ).toContain( ' A' );
+		const original = await meta();
+		const originalIds = ( await state() ).ids;
+		expect( originalIds ).toHaveLength( 2 );
+		await savePost( page );
+
+		// Every prefix of this string is distinct, so each key is a new markup.
+		const burst = ' ' + 'abcdefghij'.repeat( KEYS / 10 ).slice( 1 );
+		await page.keyboard.type( burst );
+		await expect
+			.poll( async () => ( await inner() ).content )
+			.toBe( `${ text }${ burst }` );
+		await expect.poll( meta ).toContain( `${ text }${ burst }` );
+
+		await page.keyboard.press( 'ControlOrMeta+z' );
+		await expect.poll( meta ).toBe( original );
+		await expect.poll( async () => ( await inner() ).content ).toBe( text );
+		await expect(
+			editor.canvas.getByText( text, { exact: true } )
+		).toBeVisible();
+		expect( await state() ).toEqual( {
+			ids: [],
+			selection: originalIds[ 0 ],
+		} );
+		if ( cellWp() < 7.1 ) {
+			// Core 6.7 does not restore the store selection into controlled
+			// inner blocks (see the undo/caret test below).
+			return;
+		}
+		await expect
+			.poll( async () => ( await selectedBlock( page ) )?.clientId )
+			.toBe( ( await inner() ).clientId );
+		await page.keyboard.type( ' restored' );
+		await expect.poll( meta ).toContain( ' A restored' );
+		expect( ( await inner() ).content ).toBe( `${ text } restored` );
+		expect( ( await state() ).ids ).toEqual( originalIds );
+	} );
+
 	test( 'Enter then typing keeps every keystroke in the new block', async ( {
 		admin,
 		page,
