@@ -78,16 +78,22 @@ test( 'core/post-content control: undo reverts the entity and keeps store and DO
 	await expect.poll( entity ).toBe( paragraph( initial ) );
 	const dom = () =>
 		editor.canvas.locator( '.wp-block-post-content p' ).allInnerTexts();
-	// Poll until the store and the DOM show the same paragraphs; on failure
-	// the message carries both.
-	const inStep = async () => {
-		const store = ( await inner() ).map( ( b ) => b.content );
-		const shown = await dom();
-		return JSON.stringify( store ) === JSON.stringify( shown )
-			? 'in step'
-			: JSON.stringify( { store, shown } );
-	};
-	await expect.poll( inStep ).toBe( 'in step' );
+	// Accept only the exact restored paragraph or the exact known stale
+	// paragraph. Empty or identically corrupted store/DOM must not pass.
+	await expect
+		.poll( async () => {
+			const store = await inner();
+			const shown = await dom();
+			const text = store?.[ 0 ]?.content;
+			return store?.length === 1 &&
+				store[ 0 ].name === 'core/paragraph' &&
+				[ initial, `${ initial } one` ].includes( text ) &&
+				shown.length === 1 &&
+				shown[ 0 ] === text
+				? 'in step'
+				: { store, shown };
+		} )
+		.toBe( 'in step' );
 
 	const after = await inner();
 	test.info().annotations.push( {
