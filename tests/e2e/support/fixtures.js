@@ -20,6 +20,9 @@ const VALIDATION_PATTERNS = [
 	/Block validation failed/i,
 	/Block validation:/i,
 	/unexpected or invalid content/i,
+	// React's development warning for a cascade of nested updates (an effect
+	// that sets state on every render). Seen with fast typing before 1.1.0.
+	/Maximum update depth exceeded/i,
 ];
 const CRASH_TEXT = 'This block has encountered an error';
 const INVALID_TEXT = 'This block contains unexpected or invalid content';
