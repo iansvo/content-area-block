@@ -4,7 +4,8 @@
  *
  *   install     set core.hooksPath=.githooks; composer install for PHP lint
  *   pre-commit  lint staged JS and PHP
- *   pre-push    build, then the full suite (PHP + E2E) on the 7.2 cell
+ *   pre-push    build, then the full suite (PHP + E2E) on the 7.2 cell;
+ *               pure ref deletions skip it
  *
  * `git commit/push --no-verify` skips these. That is reserved for Ian
  * (CONTRIBUTING.md); agents and contributors never use it.
@@ -128,12 +129,30 @@ function preCommit() {
 	return ok ? 0 : 1;
 }
 
+// Git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+// A deletion (`git push origin :branch` / `--delete`) has an all-zero local
+// sha (40 or 64 zeros, by object format) and sends no commits.
+const ZERO_SHA = /^0+$/;
+
 function prePush() {
 	const refs = fs
 		.readFileSync( 0, 'utf8' )
 		.trim()
 		.split( '\n' )
-		.filter( Boolean );
+		.filter( Boolean )
+		.map( ( line ) => line.trim().split( /\s+/ ) );
+	// Pure deletions ship nothing to test: no tree, no commit. Let them
+	// through without the suite or the clean-tree check. Any ref that sends
+	// commits keeps every check, also when deletions ride in the same push.
+	const updates = refs.filter(
+		( fields ) => ! ( fields.length === 4 && ZERO_SHA.test( fields[ 1 ] ) )
+	);
+	if ( refs.length && ! updates.length ) {
+		process.stdout.write(
+			`pre-push: ${ refs.length } ref deletion(s) only; nothing to test.\n`
+		);
+		return 0;
+	}
 	const head = capture( 'git', [ 'rev-parse', 'HEAD' ] ).out;
 	const dirty = capture( 'git', [
 		'status',
@@ -142,17 +161,16 @@ function prePush() {
 	] ).out;
 	if (
 		dirty ||
-		refs.some( ( line ) => {
-			const fields = line.trim().split( /\s+/ );
-			return fields.length !== 4 || fields[ 1 ] !== head;
-		} )
+		updates.some(
+			( fields ) => fields.length !== 4 || fields[ 1 ] !== head
+		)
 	) {
 		process.stderr.write(
 			'pre-push: dirty tree or pushed ref tip differs from HEAD; push refused.\n'
 		);
 		return 1;
 	}
-	if ( ! refs.length ) {
+	if ( ! updates.length ) {
 		return 0;
 	}
 	process.stdout.write(

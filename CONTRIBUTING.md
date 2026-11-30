@@ -55,7 +55,7 @@ This also gives 6.7 the caret back after undo to a saved baseline, which 6.7's b
 ## Git hooks
 
 - **pre-commit:** ESLint on staged JS, `php -l` plus PHPCS (`phpcs.xml.dist`) on staged PHP.
-- **pre-push:** build, then the full suite on WordPress 7.2. A failing test refuses the push.
+- **pre-push:** build, then the full suite on WordPress 7.2. A failing test refuses the push. The tree must be clean and every pushed ref must be `HEAD`. A push that only deletes remote refs sends no commits, so it skips the suite and both checks; a deletion riding along with a branch update does not exempt the update.
 
 **`--no-verify` is reserved for Ian.** Agents and contributors never use it. A hook that is wrong gets fixed in its own commit instead of skipped.
 
