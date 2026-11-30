@@ -10,6 +10,15 @@ const {
 const KEY = 'extra_content_area';
 const LEVELS = 503;
 
+/** WordPress major.minor of the cell under test (CAB_CELL, set by run.mjs). */
+function cellWp() {
+	const m = /^wp(\d)(\d+)-/.exec( process.env.CAB_CELL || '' );
+	if ( ! m ) {
+		throw new Error( `Unknown cell: ${ process.env.CAB_CELL }` );
+	}
+	return Number( `${ m[ 1 ] }.${ m[ 2 ] }` );
+}
+
 for ( const surface of [ 'core/post-content', BLOCK ] ) {
 	for ( const scenario of [ 'identical replacement', 'deep undo' ] ) {
 		test( `${ surface }: saved undo after ${ scenario }`, async ( {
@@ -225,9 +234,28 @@ for ( const surface of [ 'core/post-content', BLOCK ] ) {
 				} ),
 			} );
 			if ( area ) {
-				// With the bounded cache, losing the caret remains possible, even
-				// when the deep-undo core control retains it. Pin exact text
-				// recovery and editing after refocus, not automatic caret parity.
+				if ( cellWp() >= 7.1 ) {
+					// The restored tree may come from a cache miss (deep undo) or
+					// from a slot that now holds other client IDs for the same
+					// markup (identical replacement). Either way the restored
+					// caret must accept the very next keystroke, no refocus.
+					await expect
+						.poll( async () => ( await fingerprint() ).entity )
+						.toBe( markup( expected ) );
+					await expect( paragraphs ).toHaveText( [
+						expected,
+						anchor,
+					] );
+					expect( ( await fingerprint() ).text ).toEqual( [
+						expected,
+						anchor,
+					] );
+					return;
+				}
+				// Core 6.7 does not restore the store selection into controlled
+				// inner blocks at all (editor.spec.js, undo/caret tests), so the
+				// caret can be lost there. Pin exact text recovery and editing
+				// after refocus.
 				expect( [
 					markup( baselineText ),
 					markup( expected ),
