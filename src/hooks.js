@@ -14,7 +14,6 @@ import {
 	useMemo,
 	useEffect,
 	useRef,
-	useState,
 } from '@wordpress/element';
 import {
 	parse,
@@ -271,7 +270,14 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		},
 		[ postType, postId, metaKey, BLOCKS_KEY ]
 	);
-	const [ localBlocks, setLocalBlocks ] = useState( () => storedBlocks );
+	// The tree this editor wrote last, until the record holds it. A ref, not
+	// state: every write also edits the entity, and that store update alone
+	// re-renders this editor with the new tree. As state, each keystroke
+	// queued two more renders, the second from the handover effect below;
+	// fast typing chained enough passive-effect updates to trip React's
+	// "Maximum update depth exceeded" warning (60+ keys at typing speed).
+	const local = useRef( storedBlocks );
+	const localBlocks = local.current;
 
 	// The cache keeps the controlled tree stable across unrelated renders;
 	// selecting the primitive string detects meta edits even when core-data
@@ -355,7 +361,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	);
 
 	// Do not memoize this choice: undo may change the live entity between
-	// renders with the same captured content/localBlocks dependencies. Block
+	// renders with the same captured content/local-tree dependencies. Block
 	// references remain stable because the cache is keyed by markup.
 	const blocks = ( () => {
 		const liveContent =
@@ -475,16 +481,19 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// controlled value fall back to the previous keystroke's blocks for a
 	// render; the block editor took that as an external change and replaced
 	// the inner blocks, losing the keystroke and the selection.
+	// Clearing needs no render of its own: the render that ran this effect
+	// already chose its tree, and the next store change re-renders anyway.
 	useEffect( () => {
+		const pending = local.current;
 		if (
-			localBlocks &&
-			( storedBlocks === localBlocks ||
-				( acknowledged.current.has( localBlocks ) &&
-					__unstableSerializeAndClean( localBlocks ) !== content ) )
+			pending &&
+			( storedBlocks === pending ||
+				( acknowledged.current.has( pending ) &&
+					__unstableSerializeAndClean( pending ) !== content ) )
 		) {
-			setLocalBlocks( null );
+			local.current = null;
 		}
-	}, [ storedBlocks, localBlocks, content ] );
+	}, [ storedBlocks, content ] );
 
 	const onChange = useCallback(
 		( newBlocks, options ) => {
@@ -513,8 +522,8 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				snapshot: true,
 			} );
 
-			// Set local blocks immediately for UI responsiveness
-			setLocalBlocks( newBlocks );
+			// Keep this tree until the record holds it (see `local`).
+			local.current = newBlocks;
 
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
@@ -555,8 +564,8 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				snapshot: true,
 			} );
 
-			// Set local blocks immediately for UI responsiveness
-			setLocalBlocks( newBlocks );
+			// Keep this tree until the record holds it (see `local`).
+			local.current = newBlocks;
 
 			const edits = {
 				[ BLOCKS_KEY ]: newBlocks,
