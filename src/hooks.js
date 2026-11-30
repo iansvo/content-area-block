@@ -293,13 +293,22 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 	// Pin the persisted markup on load and after every save. The tree is
 	// whatever the cache holds for it: written just before the save, or
-	// parsed on load by the render path below.
-	useEffect( () => {
-		const blocks = cachedBlocks( history.current, persisted );
-		if ( persisted && blocks ) {
-			cacheBlocks( history.current, persisted, blocks, { pin: true } );
+	// parsed on load by the render path below. The effect alone is not
+	// enough: under load it can run only after a burst of keystrokes that
+	// follows a save has already pushed the saved tree out of the input tier,
+	// so every write pins the live persisted markup first (`pinPersisted`).
+	// A save refreshes the pin (the effect); a write only adds a missing one,
+	// so typing does not reorder the pinned tier.
+	const pinPersisted = useCallback( ( markup, refresh = false ) => {
+		const cache = history.current;
+		const blocks = markup && cachedBlocks( cache, markup );
+		if ( blocks && ( refresh || ! cache.pinned.has( markup ) ) ) {
+			cacheBlocks( cache, markup, blocks, { pin: true } );
 		}
-	}, [ persisted ] );
+	}, [] );
+	useEffect( () => {
+		pinPersisted( persisted, true );
+	}, [ persisted, pinPersisted ] );
 
 	const acknowledged = useRef( new WeakSet() );
 	const dispatched = useRef( new WeakSet() );
@@ -514,6 +523,13 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			if ( isStored( serializedContent ) ) {
 				return;
 			}
+			pinPersisted(
+				registry
+					.select( coreStore )
+					.getEntityRecord( 'postType', postType, postId )?.meta?.[
+					metaKey
+				] || ''
+			);
 			recordSelections( options, serializedContent, newBlocks );
 			written.current = { content: serializedContent, blocks: newBlocks };
 			// A persistent change starts an undo level: keep it for undo.
@@ -547,7 +563,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			metaKey,
 			postId,
 			postType,
+			pinPersisted,
 			recordSelections,
+			registry,
 			__unstableCreateUndoLevel,
 		]
 	);
@@ -558,6 +576,13 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			if ( isStored( serializedContent ) ) {
 				return;
 			}
+			pinPersisted(
+				registry
+					.select( coreStore )
+					.getEntityRecord( 'postType', postType, postId )?.meta?.[
+					metaKey
+				] || ''
+			);
 			recordSelections( options, serializedContent, newBlocks );
 			written.current = { content: serializedContent, blocks: newBlocks };
 			cacheBlocks( history.current, serializedContent, newBlocks, {
@@ -585,7 +610,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			metaKey,
 			postId,
 			postType,
+			pinPersisted,
 			recordSelections,
+			registry,
 		]
 	);
 
