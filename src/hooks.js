@@ -3,7 +3,10 @@
  */
 import { useSelect, useDispatch, useRegistry } from '@wordpress/data';
 import { store as coreStore, useEntityId } from '@wordpress/core-data';
-import { useBlockEditContext } from '@wordpress/block-editor';
+import {
+	useBlockEditContext,
+	store as blockEditorStore,
+} from '@wordpress/block-editor';
 import {
 	useCallback,
 	useContext,
@@ -111,7 +114,9 @@ const EMPTY_ARRAY = [];
 //   into one undo level, so distinct input markup must not evict these.
 // Equal markup shares one slot even when the client IDs differ, and the
 // pin limit can evict a tree that core can still undo to. The serialized
-// text remains authoritative, but the caret may no longer map to a block.
+// text stays authoritative, and the caret is restored by position rather
+// than by client ID when the cache cannot offer the original tree (see the
+// cache-miss restoration in `useMetaBlockEditor`).
 // Core-data's addEntities appends configs; it cannot extend the transient
 // edits of an existing post type.
 const INPUT_LIMIT = 64;
@@ -151,6 +156,75 @@ function cacheBlocks(
 
 function cachedBlocks( cache, markup ) {
 	return cache.pinned.get( markup ) || cache.inputs.get( markup );
+}
+
+/**
+ * Index path of the block with `clientId` in `blocks`, or null.
+ *
+ * @param {Array}  blocks
+ * @param {string} clientId
+ * @return {?number[]} Child indexes from the root, or null.
+ */
+function pathOf( blocks, clientId ) {
+	for ( let i = 0; i < blocks.length; i++ ) {
+		if ( blocks[ i ].clientId === clientId ) {
+			return [ i ];
+		}
+		const inner = pathOf(
+			blocks[ i ].innerBlocks || EMPTY_ARRAY,
+			clientId
+		);
+		if ( inner ) {
+			return [ i, ...inner ];
+		}
+	}
+	return null;
+}
+
+/**
+ * One end of a selection, as a position independent of client IDs: the
+ * block path in a tree, the block's name, the attribute and the offset.
+ *
+ * @param {Array}   blocks
+ * @param {?Object} end    selectionStart or selectionEnd.
+ * @return {?Object} The place, or null when the block is not in `blocks`.
+ */
+function placeOf( blocks, end ) {
+	const path = end?.clientId ? pathOf( blocks, end.clientId ) : null;
+	if ( ! path ) {
+		return null;
+	}
+	let block = { innerBlocks: blocks };
+	for ( const index of path ) {
+		block = block.innerBlocks[ index ];
+	}
+	return {
+		path,
+		name: block.name,
+		attributeKey: end.attributeKey,
+		offset: end.offset,
+	};
+}
+
+/**
+ * The positions of a selection's ends in a tree serializing to `markup`.
+ *
+ * @param {Object} selection The `selection` edit (selectionStart/End).
+ * @param {string} markup
+ * @param {Array}  blocks
+ * @return {?Object} `{ markup, start, end }`, or null when the selection
+ *                   does not start inside `blocks`.
+ */
+function selectionPlace( selection, markup, blocks ) {
+	const start = blocks && placeOf( blocks, selection?.selectionStart );
+	if ( ! start ) {
+		return null;
+	}
+	return {
+		markup,
+		start,
+		end: placeOf( blocks, selection.selectionEnd ) || start,
+	};
 }
 
 /**
@@ -224,6 +298,62 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const acknowledged = useRef( new WeakSet() );
 	const dispatched = useRef( new WeakSet() );
 	const registry = useRegistry();
+	// The area's own client ID in the block editor.
+	const { clientId: areaId } = useBlockEditContext();
+	// Selection objects (as stored in the entity's `selection` edit) mapped to
+	// where they sat in this area: see `selectionPlace`. Undo restores these
+	// objects by reference, so the map lives as long as the undo history and
+	// needs no limit of its own.
+	const places = useRef( new WeakMap() );
+	// The latest place recorded inside this area.
+	const lastPlace = useRef( null );
+	// The last tree handed to the block editor and the markup it serializes to.
+	const shown = useRef( { content: null, blocks: null } );
+
+	// Before dispatching an edit, record where its outgoing (`from`) and
+	// incoming (`to`) selections sit; undo and redo restore them. The outgoing
+	// one is matched against the tree the block editor holds for the live
+	// markup, which this editor wrote, showed or cached.
+	const recordSelections = useCallback(
+		( options, markup, newBlocks ) => {
+			const live = registry
+				.select( coreStore )
+				.getEditedEntityRecord( 'postType', postType, postId );
+			const liveContent = live?.meta?.[ metaKey ] || '';
+			let liveTree = cachedBlocks( history.current, liveContent );
+			if ( liveContent === written.current.content ) {
+				liveTree = written.current.blocks;
+			} else if ( liveContent === shown.current.content ) {
+				liveTree = shown.current.blocks;
+			}
+			const record = ( selection, tree, treeMarkup ) => {
+				if ( ! selection || places.current.has( selection ) ) {
+					return;
+				}
+				let place = selectionPlace( selection, treeMarkup, tree );
+				// Removing the first block selects its parent, this area,
+				// before the removal reaches onChange. That parent selection
+				// becomes the removal's `from`, so undoing the removal would
+				// restore a block selection on the area rather than the caret
+				// the user had a moment before, on this same markup.
+				if (
+					! place &&
+					selection.selectionStart?.clientId === areaId &&
+					lastPlace.current?.markup === treeMarkup
+				) {
+					place = lastPlace.current;
+				}
+				if ( place ) {
+					places.current.set( selection, place );
+					lastPlace.current = place;
+				}
+			};
+			record( live?.selection, liveTree, liveContent );
+			record( options?.selection, newBlocks, markup );
+		},
+		[ registry, postType, postId, metaKey, areaId ]
+	);
+
 	// Do not memoize this choice: undo may change the live entity between
 	// renders with the same captured content/localBlocks dependencies. Block
 	// references remain stable because the cache is keyed by markup.
@@ -268,6 +398,59 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		}
 		return EMPTY_ARRAY;
 	} )();
+	if ( blocks !== localBlocks ) {
+		shown.current = { content, blocks };
+	}
+
+	// Cache-miss restoration. Undo restores the meta markup together with the
+	// selection recorded beside it, but the tree offered for that markup can
+	// be a fresh parse (the cached tree was evicted) or a tree with other
+	// client IDs (equal markup shares one cache slot), and the selection can
+	// be the area itself (see `recordSelections`). Core's block sync then has
+	// no block to put the caret in, and the next keystroke went nowhere.
+	// When the restored selection was recorded on this exact markup, select
+	// the block at the recorded path, attribute and offset instead: same
+	// markup, same paths, same blocks. Runs after the inner block sync has
+	// replaced the tree (it is a child component, so its effects run first),
+	// and only once per restored selection and tree.
+	const restored = useRef( {} );
+	useEffect( () => {
+		const selection = registry
+			.select( coreStore )
+			.getEditedEntityRecord( 'postType', postType, postId )?.selection;
+		const place = selection && places.current.get( selection );
+		if (
+			! place ||
+			place.markup !== content ||
+			( restored.current.selection === selection &&
+				restored.current.blocks === blocks )
+		) {
+			return;
+		}
+		const editor = registry.select( blockEditorStore );
+		const resolve = ( { path, name, attributeKey, offset } ) => {
+			let clientId = areaId;
+			for ( const index of path ) {
+				clientId = editor.getBlockOrder( clientId )[ index ];
+			}
+			return clientId && editor.getBlockName( clientId ) === name
+				? { clientId, attributeKey, offset }
+				: null;
+		};
+		const start = resolve( place.start );
+		const end = resolve( place.end );
+		if ( ! start || ! end ) {
+			return;
+		}
+		restored.current = { selection, blocks };
+		// A cache hit: core's block sync already restored this caret.
+		if ( editor.getSelectionStart().clientId === start.clientId ) {
+			return;
+		}
+		registry
+			.dispatch( blockEditorStore )
+			.resetSelection( start, end, null );
+	}, [ blocks, content, registry, postType, postId, areaId ] );
 
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );
@@ -322,6 +505,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			if ( isStored( serializedContent ) ) {
 				return;
 			}
+			recordSelections( options, serializedContent, newBlocks );
 			written.current = { content: serializedContent, blocks: newBlocks };
 			// A persistent change starts an undo level: keep it for undo.
 			cacheBlocks( history.current, serializedContent, newBlocks, {
@@ -354,6 +538,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			metaKey,
 			postId,
 			postType,
+			recordSelections,
 			__unstableCreateUndoLevel,
 		]
 	);
@@ -364,6 +549,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			if ( isStored( serializedContent ) ) {
 				return;
 			}
+			recordSelections( options, serializedContent, newBlocks );
 			written.current = { content: serializedContent, blocks: newBlocks };
 			cacheBlocks( history.current, serializedContent, newBlocks, {
 				snapshot: true,
@@ -383,7 +569,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			} );
 			dispatched.current.add( newBlocks );
 		},
-		[ BLOCKS_KEY, editEntityRecord, isStored, metaKey, postId, postType ]
+		[
+			BLOCKS_KEY,
+			editEntityRecord,
+			isStored,
+			metaKey,
+			postId,
+			postType,
+			recordSelections,
+		]
 	);
 
 	return { blocks, onChange, onInput };

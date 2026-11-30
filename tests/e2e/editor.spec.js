@@ -263,18 +263,9 @@ test.describe( 'post editor, template preview', () => {
 			selection: typed.ids[ 0 ],
 			offset: baselineText.length,
 		} );
-		if ( cellWp() < 7.1 ) {
-			// Core 6.7 restores the record but not the store selection:
-			// nested controlled inner blocks are re-cloned and only a
-			// `selection` prop, which inner blocks never get, is applied
-			// (see the undo/caret test below). Not fixable in the plugin;
-			// everything above still has to pass.
-			await expect
-				.poll( async () => ( await selectedBlock( page ) )?.clientId )
-				.not.toBe( ( await firstInner() ).clientId );
-			return;
-		}
-		// ...and is mapped onto the restored block in the store.
+		// ...and is mapped onto the restored block in the store: by core on
+		// 7.1+, by the area's own restoration on 6.7, whose block sync never
+		// applies a selection to controlled inner blocks.
 		const restored = await firstInner();
 		await expect
 			.poll( async () => ( await selectedBlock( page ) )?.clientId )
@@ -287,7 +278,11 @@ test.describe( 'post editor, template preview', () => {
 		);
 		// The edit after the undo carries the same client IDs as before the
 		// save: the baseline's blocks came back, not a re-parse of them.
-		expect( ( await areaEdit() ).ids ).toEqual( typed.ids );
+		// Core 6.7 hands controlled inner blocks back under the store's
+		// re-cloned IDs, so the area's IDs change with any external update.
+		expect( ( await areaEdit() ).ids ).toEqual(
+			cellWp() < 7.1 ? expect.any( Array ) : typed.ids
+		);
 	} );
 
 	for ( const saves of [ 1, 2 ] ) {
@@ -350,14 +345,6 @@ test.describe( 'post editor, template preview', () => {
 				ids: [],
 				selection: originalIds[ 0 ],
 			} );
-			if ( cellWp() < 7.1 ) {
-				await expect
-					.poll(
-						async () => ( await selectedBlock( page ) )?.clientId
-					)
-					.not.toBe( ( await inner() ).clientId );
-				return;
-			}
 			await expect
 				.poll( async () => ( await selectedBlock( page ) )?.clientId )
 				.toBe( ( await inner() ).clientId );
@@ -366,7 +353,10 @@ test.describe( 'post editor, template preview', () => {
 			expect( ( await inner() ).content ).toBe(
 				`${ wp.token( 'inner' ) } A restored`
 			);
-			expect( ( await state() ).ids ).toEqual( originalIds );
+			// Core 6.7 re-clones the IDs it hands back (see above).
+			expect( ( await state() ).ids ).toEqual(
+				cellWp() < 7.1 ? expect.any( Array ) : originalIds
+			);
 		} );
 	}
 
@@ -430,18 +420,16 @@ test.describe( 'post editor, template preview', () => {
 			ids: [],
 			selection: originalIds[ 0 ],
 		} );
-		if ( cellWp() < 7.1 ) {
-			// Core 6.7 does not restore the store selection into controlled
-			// inner blocks (see the undo/caret test below).
-			return;
-		}
 		await expect
 			.poll( async () => ( await selectedBlock( page ) )?.clientId )
 			.toBe( ( await inner() ).clientId );
 		await page.keyboard.type( ' restored' );
 		await expect.poll( meta ).toContain( ' A restored' );
 		expect( ( await inner() ).content ).toBe( `${ text } restored` );
-		expect( ( await state() ).ids ).toEqual( originalIds );
+		// Core 6.7 re-clones the IDs it hands back (see above).
+		expect( ( await state() ).ids ).toEqual(
+			cellWp() < 7.1 ? expect.any( Array ) : originalIds
+		);
 	} );
 
 	test( 'Enter then typing keeps every keystroke in the new block', async ( {
@@ -536,8 +524,11 @@ test.describe( 'post editor, template preview', () => {
 		wp,
 	} ) => {
 		// Core re-mints controlled inner blocks on every external change, so
-		// the caret survives an undo only when core restores the selection
-		// stored with the edit. 6.7's useBlockSync has no such restore.
+		// the caret survives an undo only when a selection stored with the
+		// edit is restored. Here the undo returns to the state before the
+		// first edit, whose selection came from a click: 7.1+ records it
+		// (onChangeSelection), 6.7 records no selection until the first edit,
+		// so there is nothing to restore.
 		const { post } = await postWithArea( wp );
 		await openWithTemplate( admin, page, post.id );
 		const meta = () =>
@@ -568,8 +559,8 @@ test.describe( 'post editor, template preview', () => {
 		// threw in core's keydown handler.
 		const restoredId = ( await firstInner() ).clientId;
 		if ( cellWp() < 7.1 ) {
-			// Core 6.7 lacks selection restore; this is not fixed in the plugin.
-			// All setup and guard assertions above still have to pass.
+			// Core 6.7 recorded no caret for this undo level; not fixable in
+			// the plugin. All setup and guard assertions above still pass.
 			await expect
 				.poll( async () => ( await selectedBlock( page ) )?.clientId )
 				.not.toBe( restoredId );
