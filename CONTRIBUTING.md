@@ -12,14 +12,14 @@ Requires Node 22.19+ (24 recommended), Docker (for `wp-env`), PHP and Composer (
 
 ## Tests
 
-Everything runs against real WordPress in Docker through `wp-env`. There is no CI: the git hooks and a release stamp are the gate.
+The PHP integration tests and the Playwright E2E suite run against real WordPress in Docker through `wp-env`, once per matrix cell. The hook unit tests (`tests/unit/`) do not: they run `src/hooks.js` in jsdom under Jest with the WordPress packages mocked, to drive selection and tree-identity edge cases at the editor-store boundary that a browser cannot reach deterministically. `npm run test:matrix` runs them once, before the first cell, and they need no Docker. There is no CI: the git hooks and a release stamp are the gate.
 
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e` | Playwright suite against one matrix cell (default WordPress 7.2, PHP 8.3) |
 | `npm run test:php` | PHP integration tests inside the same cell (`tests/php/`) |
 | `npm run test:matrix` | Every cell, PHP + E2E; on a fully green run writes the release stamp for `HEAD` |
-| `npm run test:unit` | Selection restoration at the editor-store boundary, including a live tree that has not caught up |
+| `npm run test:unit` | jsdom/Jest unit tests of the hook with mocked WordPress stores (no Docker): selection restoration, own-input acknowledgement, a live tree that has not caught up, empty-tree identity |
 | `npm run env -- start\|stop\|destroy\|url` | Manage one cell's environment |
 
 Select a cell with `CAB_WP=6.7|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
@@ -49,7 +49,7 @@ Core keeps its `blocks` and `selection` as transient entity edits; saving does n
 
 Content Area keeps a bounded per-editor identity cache, keyed by markup. Undo restores the meta markup independently of that cache. The persisted markup is pinned on load and on each save, and again by the first write after a save, because under load the save's effect can run only after a fast burst of typing has already pushed the saved tree out of the 64-entry input tier. If a paragraph is deleted and recreated with identical markup, the new IDs replace the cached IDs for the original; after more than 500 other pinned values the cache can forget a baseline that WordPress can still undo to. In both cases the area re-parses (or reuses) a tree whose client IDs no longer match the restored selection, so core's block sync has no block to put the caret in.
 
-The area can restore a recorded selection by position (`src/hooks.js`). It keeps both endpoints (block path, block name, attribute and offset) for selections wholly in the area, scoped to the post, post type and meta key. When undo returns a known selection object, both paths must resolve inside the area's live subtree and that subtree must serialize to the recorded markup. The area only resets a selection if either endpoint differs. For removal of the first block, the outgoing parent selection can inherit the last position in that block on the same markup. `saved-undo.spec.js` requires the next keystroke to land without refocus in both saved-undo scenarios on every matrix cell.
+The area can restore a recorded selection by position (`src/hooks.js`). It keeps both endpoints (block path, block name, attribute and offset) for selections wholly in the area, scoped to the post, post type and meta key. Restoration happens only on a selection transition the area did not make: the entity selection changes (undo, redo, another editor) to an object other than the one this editor dispatched with its own last edit. Acknowledging a keystroke is never a restoration; 6.7 reports no caret move without an edit, so treating it as one rewound a caret moved after typing. On such a transition to a known selection object, both paths must resolve inside the area's live subtree and that subtree must serialize to the recorded markup; it is restored once, and the area only resets a selection if either endpoint differs. On any foreign transition the area offers a fresh array, empty or not, because core's block sync keys off array identity. For removal of the first block, the outgoing parent selection can inherit the last position in that block on the same markup. `saved-undo.spec.js` requires the next keystroke to land without refocus in both saved-undo scenarios on every matrix cell.
 
 On 6.7, undoing the first edit is still an exception: that core version records no selection for the initial click, and the editor test expects the caret not to be restored. Core 6.7 may also re-clone inner block IDs on external updates; the tests check the resulting content without requiring particular IDs there.
 
