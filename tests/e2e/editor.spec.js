@@ -574,61 +574,88 @@ test.describe( 'post editor, template preview', () => {
 		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } two` );
 	} );
 
-	test( 'undo before the area renders its typing still reverts the area', async ( {
-		admin,
-		page,
-		editor,
-		wp,
-	} ) => {
-		// A block that is neither selected nor visible reads the stores in
-		// async mode: @wordpress/data defers its store-driven re-renders to an
-		// idle callback. Typing selects the inner paragraph, not the area, so
-		// under load the area can sit in that mode while the user types and
-		// presses undo. If the area only re-rendered from the store, the first
-		// render after the undo offered the same tree as the render before the
-		// typing; core's block sync saw no change and kept the typed text
-		// while the meta had reverted. Hold idle callbacks to make that
-		// window deterministic.
-		await page.addInitScript( () => {
-			const held = [];
-			const ric = window.requestIdleCallback.bind( window );
-			window.__cabHoldIdle = false;
-			window.__cabReleaseIdle = () => {
+	for ( const edited of [ false, true ] ) {
+		test( `undo with idle held reverts to ${
+			edited ? 'an already-rendered own edit' : 'the original markup'
+		}`, async ( { admin, page, editor, wp } ) => {
+			// A block that is neither selected nor visible reads the stores in
+			// async mode: @wordpress/data defers its store-driven re-renders to an
+			// idle callback. Typing selects the inner paragraph, not the area, so
+			// under load the area can sit in that mode while the user types and
+			// presses undo. If the area only re-rendered from the store, the first
+			// render after the undo offered the same tree as the render before the
+			// typing; core's block sync saw no change and kept the typed text
+			// while the meta had reverted. Hold idle callbacks to make that
+			// window deterministic.
+			await page.addInitScript( () => {
+				const held = [];
+				const ric = window.requestIdleCallback.bind( window );
 				window.__cabHoldIdle = false;
-				held.splice( 0 ).forEach( ( cb ) => ric( cb ) );
-			};
-			window.requestIdleCallback = ( cb, opts ) =>
-				window.__cabHoldIdle ? held.push( cb ) : ric( cb, opts );
+				window.__cabReleaseIdle = () => {
+					window.__cabHoldIdle = false;
+					held.splice( 0 ).forEach( ( cb ) => ric( cb ) );
+				};
+				window.requestIdleCallback = ( cb, opts ) =>
+					window.__cabHoldIdle ? held.push( cb ) : ric( cb, opts );
+			} );
+			const { post } = await postWithArea( wp );
+			const [ area ] = await openWithTemplate( admin, page, post.id );
+			const meta = () =>
+				editedMeta( page, post.id, 'post', 'extra_content_area' );
+			const firstInner = async () =>
+				( await contentAreas( page ) )[ 0 ].inner[ 0 ];
+			const baseline = `${ wp.token( 'inner' ) }${
+				edited ? ' one' : ''
+			}`;
+
+			await editor.canvas.getByText( wp.token( 'inner' ) ).click();
+			await page.keyboard.press( 'End' );
+			if ( edited ) {
+				await page.keyboard.insertText( ' one' );
+				await expect.poll( meta ).toContain( baseline );
+				await page.evaluate( async ( id ) => {
+					// Drain the selector's pending idle work before editing again.
+					await new Promise( ( done ) =>
+						window.requestIdleCallback( done )
+					);
+					await new Promise( window.requestAnimationFrame );
+					// Start a persistent level without changing this area's tree.
+					// Core appends staged typing to the latest persistent edit.
+					window.wp.data
+						.dispatch( 'core' )
+						.editEntityRecord( 'postType', 'post', id, {
+							excerpt: 'Undo boundary',
+						} );
+				}, post.id );
+				await expect(
+					editor.canvas.getByText( baseline, { exact: true } )
+				).toBeVisible();
+			}
+			const original = await meta();
+			await page.evaluate( ( id ) => {
+				window.wp.data
+					.dispatch( 'core/block-editor' )
+					.setBlockVisibility( { [ id ]: false } );
+				window.__cabHoldIdle = true;
+			}, area.clientId );
+			await page.keyboard.insertText( ' two' );
+			await expect.poll( meta ).toContain( `${ baseline } two` );
+			await page.evaluate( () =>
+				window.wp.data.dispatch( 'core' ).undo()
+			);
+			await expect.poll( meta ).toBe( original );
+			try {
+				await expect
+					.poll( async () => ( await firstInner() ).content )
+					.toBe( baseline );
+				await expect(
+					editor.canvas.getByText( baseline, { exact: true } )
+				).toBeVisible();
+			} finally {
+				await page.evaluate( () => window.__cabReleaseIdle() );
+			}
 		} );
-		const { post } = await postWithArea( wp );
-		const [ area ] = await openWithTemplate( admin, page, post.id );
-		const meta = () =>
-			editedMeta( page, post.id, 'post', 'extra_content_area' );
-		const original = await meta();
-		const firstInner = async () =>
-			( await contentAreas( page ) )[ 0 ].inner[ 0 ];
-
-		await editor.canvas.getByText( wp.token( 'inner' ) ).click();
-		await page.keyboard.press( 'End' );
-		await page.evaluate( ( id ) => {
-			window.wp.data
-				.dispatch( 'core/block-editor' )
-				.setBlockVisibility( { [ id ]: false } );
-			window.__cabHoldIdle = true;
-		}, area.clientId );
-		await page.keyboard.type( ' one' );
-		await expect.poll( meta ).toContain( `${ wp.token( 'inner' ) } one` );
-		await page.keyboard.press( 'ControlOrMeta+z' );
-		await expect.poll( meta ).toBe( original );
-		await page.evaluate( () => window.__cabReleaseIdle() );
-
-		await expect
-			.poll( async () => ( await firstInner() ).content )
-			.toBe( wp.token( 'inner' ) );
-		await expect(
-			editor.canvas.getByText( wp.token( 'inner' ), { exact: true } )
-		).toBeVisible();
-	} );
+	}
 
 	test( 'an empty area shows the default paragraph', async ( {
 		admin,

@@ -402,7 +402,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// Do not memoize this choice: undo may change the live entity between
 	// renders with the same captured content/local-tree dependencies. Block
 	// references remain stable because the cache is keyed by markup.
-	const blocks = ( () => {
+	const tree = ( () => {
 		const liveContent =
 			registry
 				.select( coreStore )
@@ -443,8 +443,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		}
 		return EMPTY_ARRAY;
 	} )();
-	if ( blocks !== localBlocks ) {
-		shown.current = { content, blocks };
+	// Undo can give us the very same array we last offered, even after core
+	// has applied new input locally. Its sync effect keys off array identity.
+	// Refresh that identity on a foreign transition, not on own keystrokes.
+	const blocks = useMemo(
+		() => ( foreign === null || ! tree.length ? tree : [ ...tree ] ),
+		[ foreign, tree ]
+	);
+	if ( tree !== localBlocks ) {
+		shown.current = { content, blocks: tree };
 	}
 
 	// Cache-miss restoration. Undo restores the meta markup together with the
