@@ -69,14 +69,35 @@ async function waitForContentAreas( page, count = 1 ) {
  */
 async function openWithTemplate( admin, page, postId, count = 1 ) {
 	await admin.editPost( postId );
-	await page.waitForFunction( () =>
-		window.wp?.data?.select( 'core/editor' )?.__unstableIsEditorReady?.()
-	);
-	await page.evaluate( () =>
-		window.wp.data
-			.dispatch( 'core/editor' )
-			.setRenderingMode( 'template-locked' )
-	);
+	// The editor applies its default rendering mode once the post type and
+	// the theme resolve, and on 7.x that can land after the editor reports
+	// ready, reverting a mode set earlier to post-only (seen on a fresh
+	// cell). Set the mode only after both resolve, re-apply it if it was
+	// reverted, and require it to hold for a moment.
+	await page.waitForFunction( () => {
+		const data = window.wp?.data;
+		const ed = data?.select( 'core/editor' );
+		if ( ! ed?.__unstableIsEditorReady?.() ) {
+			return false;
+		}
+		const core = data.select( 'core' );
+		if (
+			! core.hasFinishedResolution( 'getPostType', [
+				ed.getCurrentPostType(),
+			] ) ||
+			! core.hasFinishedResolution( 'getCurrentTheme' )
+		) {
+			return false;
+		}
+		if ( ed.getRenderingMode() !== 'template-locked' ) {
+			data.dispatch( 'core/editor' ).setRenderingMode(
+				'template-locked'
+			);
+			window.__cabModeSetAt = performance.now();
+			return false;
+		}
+		return performance.now() - ( window.__cabModeSetAt ?? 0 ) > 300;
+	} );
 	await expect
 		.poll( () =>
 			page.evaluate( () =>
