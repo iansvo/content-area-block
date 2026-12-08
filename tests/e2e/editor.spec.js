@@ -112,6 +112,16 @@ async function deferArea( page, areaId ) {
 	}, areaId );
 }
 
+/** Release held idle work and wait until it and a frame have run. */
+async function releaseIdle( page ) {
+	await page.evaluate( async () => {
+		window.__cabReleaseIdle();
+		await new Promise( ( done ) => window.requestIdleCallback( done ) );
+		await new Promise( window.requestAnimationFrame );
+		await new Promise( ( done ) => window.requestIdleCallback( done ) );
+	} );
+}
+
 test.describe( 'post editor, template preview', () => {
 	test( 'inner blocks render from meta', async ( {
 		admin,
@@ -677,6 +687,59 @@ test.describe( 'post editor, template preview', () => {
 			} finally {
 				await page.evaluate( () => window.__cabReleaseIdle() );
 			}
+		} );
+	}
+
+	for ( const move of [ 'arrow keys', 'a click' ] ) {
+		test( `typing after moving the caret with ${ move } before the area renders lands at the caret`, async ( {
+			admin,
+			page,
+			editor,
+			wp,
+		} ) => {
+			// Each keystroke records its caret with the edit. 6.7 reports no
+			// caret move that comes without an edit, so a render deferred past
+			// the move must not take the area's own last keystroke for an
+			// undo and put the caret back where that keystroke left it.
+			await holdableIdle( page );
+			const { post } = await postWithArea( wp );
+			const [ area ] = await openWithTemplate( admin, page, post.id );
+			const meta = () =>
+				editedMeta( page, post.id, 'post', 'extra_content_area' );
+			const inner = wp.token( 'inner' );
+			const firstInner = async () =>
+				( await contentAreas( page ) )[ 0 ].inner[ 0 ];
+
+			await editor.canvas.getByText( inner ).click();
+			await page.keyboard.press( 'End' );
+			await page.keyboard.type( ' a' );
+			await expect.poll( meta ).toContain( `${ inner } a` );
+			await deferArea( page, area.clientId );
+			await page.keyboard.type( 'bcdef' );
+			await expect.poll( meta ).toContain( `${ inner } abcdef` );
+			let expected;
+			if ( move === 'arrow keys' ) {
+				for ( let i = 0; i < 4; i++ ) {
+					await page.keyboard.press( 'ArrowLeft' );
+				}
+				expected = `${ inner } abXcdef`;
+			} else {
+				const block = editor.canvas.locator(
+					`[data-block="${ ( await firstInner() ).clientId }"]`
+				);
+				await block.click( { position: { x: 1, y: 8 } } );
+				expected = `X${ inner } abcdef`;
+			}
+			await releaseIdle( page );
+			await page.keyboard.type( 'X' );
+
+			await expect
+				.poll( async () => ( await firstInner() ).content )
+				.toBe( expected );
+			await expect.poll( meta ).toContain( `<p>${ expected }</p>` );
+			await expect(
+				editor.canvas.getByText( expected, { exact: true } )
+			).toBeVisible();
 		} );
 	}
 

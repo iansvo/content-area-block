@@ -120,7 +120,13 @@ function Area( { metaKey } ) {
 }
 const render = ( metaKey = 'first' ) =>
 	act( () => root.render( createElement( Area, { metaKey } ) ) );
-function remember( blocks, selection, incoming ) {
+// Undo and redo restore selection objects by reference, so an edit's own
+// incoming selection is distinct from the outgoing one it records.
+function remember(
+	blocks,
+	selection,
+	incoming = range( point( 'edited', 8 ) )
+) {
 	record = {
 		meta: { first: mockSerialize( blocks ) },
 		first_blocks: blocks,
@@ -244,6 +250,83 @@ test( 'an area selection on a text edit does not inherit the previous caret', ()
 	resetSelection.mockClear();
 	restore( next, parent );
 	expect( resetSelection ).not.toHaveBeenCalled();
+} );
+
+test( 'acknowledging own typing does not rewind a caret moved since', () => {
+	// 6.7 reports no caret move without an edit. Type to offset 6, move the
+	// caret to 2 in the same paragraph, then let the deferred render run.
+	const before = [ paragraph( 'p', 'typin' ) ];
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: before,
+		selection: range( point( 'p', 5 ) ),
+	};
+	live = before;
+	render();
+	render();
+	const typed = [ paragraph( 'p', 'typing' ) ];
+	controls.onInput( typed, { selection: range( point( 'p', 6 ) ) } );
+	live = typed;
+	current = range( point( 'p', 2 ) );
+	render();
+	render();
+	expect( resetSelection ).not.toHaveBeenCalled();
+} );
+
+test( 'redo back to own typing still restores its caret', () => {
+	const before = [ paragraph( 'p', 'typin' ) ];
+	const caret = range( point( 'p', 5 ) );
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: before,
+		selection: caret,
+	};
+	live = before;
+	render();
+	render();
+	const typed = [ paragraph( 'p', 'typing' ) ];
+	const typedCaret = range( point( 'p', 6 ) );
+	controls.onInput( typed, { selection: typedCaret } );
+	live = typed;
+	render();
+	// Undo, then redo with a re-minted tree.
+	restore( before, caret );
+	resetSelection.mockClear();
+	current = range( point( 'elsewhere', 0 ) );
+	restore( [ paragraph( 'p-new', 'typing' ) ], typedCaret );
+	expect( resetSelection ).toHaveBeenCalledWith(
+		point( 'p-new', 6 ),
+		point( 'p-new', 6 ),
+		null
+	);
+} );
+
+test( 'a restored caret is not reapplied after it moves without a transition', () => {
+	const selection = range( point( 'old', 2 ) );
+	remember( [ paragraph( 'old' ) ], selection );
+	current = range( point( 'new', 1 ) );
+	restore( [ paragraph( 'new' ) ], selection );
+	expect( resetSelection ).toHaveBeenCalledTimes( 1 );
+	// The user moves the caret; an unrelated render offers a new tree.
+	current = range( point( 'new', 0 ) );
+	restore( [ paragraph( 'new' ) ], selection );
+	expect( resetSelection ).toHaveBeenCalledTimes( 1 );
+} );
+
+test( 'an undone caret waits for the visible tree to catch up', () => {
+	const selection = range( point( 'old', 2 ) );
+	remember( [ paragraph( 'old' ) ], selection );
+	restore( [ paragraph( 'new' ) ], selection, {
+		visible: [ paragraph( 'edited', 'x' ) ],
+	} );
+	expect( resetSelection ).not.toHaveBeenCalled();
+	// The next render, once the block editor holds the undone tree.
+	restore( [ paragraph( 'new' ) ], selection );
+	expect( resetSelection ).toHaveBeenCalledWith(
+		point( 'new', 2 ),
+		point( 'new', 2 ),
+		null
+	);
 } );
 
 test( 'undo from pending input to a rendered own empty area offers a new array', () => {

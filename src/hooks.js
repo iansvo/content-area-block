@@ -350,9 +350,17 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// Selection objects (as stored in the entity's `selection` edit) mapped to
 	// where they sat in this area: see `selectionPlace`. Undo restores these
 	// objects by reference, so the map lives as long as the undo history and
-	// needs no limit of its own.
+	// needs no limit of its own. `seen` is the entity selection the
+	// restoration effect last saw, `own` the one this editor dispatched last
+	// and has not yet seen, and `target` a selection still to be restored.
 	const positions = useMemo(
-		() => ( { places: new WeakMap(), last: null, restored: null } ),
+		() => ( {
+			places: new WeakMap(),
+			last: null,
+			seen: undefined,
+			own: null,
+			target: null,
+		} ),
 		// Reset the history when the editor's binding changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[ postType, postId, metaKey, areaId ]
@@ -482,21 +490,31 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// When the restored selection was recorded on this exact markup, select
 	// the block at the recorded path, attribute and offset instead: same
 	// markup, same paths, same blocks. Runs after the inner block sync has
-	// replaced the tree (it is a child component, so its effects run first),
-	// and only once per restored selection and tree.
+	// replaced the tree (it is a child component, so its effects run first).
+	// Only a transition this editor did not make restores anything: the entity
+	// selection changed, and not to the selection of this editor's own last
+	// edit. Acknowledging a keystroke is not a transition. 6.7 reports no caret
+	// move without an edit, so a render deferred past such a move still sees
+	// the keystroke's selection, and restoring it put the caret back where
+	// typing had left it. A target is restored once; until then, renders retry
+	// while the visible tree catches up.
 	useEffect( () => {
 		const live = registry
 			.select( coreStore )
 			.getEditedEntityRecord( 'postType', postType, postId );
 		const selection = live?.selection;
-		const place = selection && positions.places.get( selection );
-		if (
-			! areaId ||
-			! place ||
-			place.markup !== ( live?.meta?.[ metaKey ] || '' ) ||
-			( positions.restored?.selection === selection &&
-				positions.restored.blocks === blocks )
-		) {
+		if ( selection !== positions.seen ) {
+			positions.seen = selection;
+			positions.target = selection === positions.own ? null : selection;
+		}
+		positions.own = null;
+		const target = positions.target;
+		const place = target && positions.places.get( target );
+		if ( ! place || place.markup !== ( live?.meta?.[ metaKey ] || '' ) ) {
+			positions.target = null;
+			return;
+		}
+		if ( ! areaId ) {
 			return;
 		}
 		const editor = registry.select( blockEditorStore );
@@ -524,7 +542,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 		) {
 			return;
 		}
-		positions.restored = { selection, blocks };
+		positions.target = null;
 		if (
 			sameEndpoint( editor.getSelectionStart(), start ) &&
 			sameEndpoint( editor.getSelectionEnd(), end )
@@ -609,6 +627,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				] || ''
 			);
 			recordSelections( options, serializedContent, newBlocks );
+			if ( options?.selection ) {
+				positions.own = options.selection;
+			}
 			written.current = { content: serializedContent, blocks: newBlocks };
 			// A persistent change starts an undo level: keep it for undo.
 			cacheBlocks( history.current, serializedContent, newBlocks, {
@@ -642,6 +663,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			postId,
 			postType,
 			pinPersisted,
+			positions,
 			recordSelections,
 			registry,
 			__unstableCreateUndoLevel,
@@ -662,6 +684,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				] || ''
 			);
 			recordSelections( options, serializedContent, newBlocks );
+			if ( options?.selection ) {
+				positions.own = options.selection;
+			}
 			written.current = { content: serializedContent, blocks: newBlocks };
 			cacheBlocks( history.current, serializedContent, newBlocks, {
 				snapshot: true,
@@ -689,6 +714,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			postId,
 			postType,
 			pinPersisted,
+			positions,
 			recordSelections,
 			registry,
 		]
