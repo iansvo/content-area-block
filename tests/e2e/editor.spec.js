@@ -79,6 +79,39 @@ async function postWithArea( wp, { meta, type = 'post', areas } = {} ) {
 	return { post, template };
 }
 
+/**
+ * Let a test hold idle callbacks. A block that is neither selected nor visible
+ * reads the stores in async mode, and @wordpress/data defers its store-driven
+ * re-renders to an idle callback; holding them makes that window
+ * deterministic. `window.__cabHoldIdle = true` holds, `__cabReleaseIdle()`
+ * runs everything held.
+ *
+ * @param {import('@playwright/test').Page} page
+ */
+async function holdableIdle( page ) {
+	await page.addInitScript( () => {
+		const held = [];
+		const ric = window.requestIdleCallback.bind( window );
+		window.__cabHoldIdle = false;
+		window.__cabReleaseIdle = () => {
+			window.__cabHoldIdle = false;
+			held.splice( 0 ).forEach( ( cb ) => ric( cb ) );
+		};
+		window.requestIdleCallback = ( cb, opts ) =>
+			window.__cabHoldIdle ? held.push( cb ) : ric( cb, opts );
+	} );
+}
+
+/** Hide the area (async mode) and start holding idle callbacks. */
+async function deferArea( page, areaId ) {
+	await page.evaluate( ( id ) => {
+		window.wp.data
+			.dispatch( 'core/block-editor' )
+			.setBlockVisibility( { [ id ]: false } );
+		window.__cabHoldIdle = true;
+	}, areaId );
+}
+
 test.describe( 'post editor, template preview', () => {
 	test( 'inner blocks render from meta', async ( {
 		admin,
@@ -587,17 +620,7 @@ test.describe( 'post editor, template preview', () => {
 			// typing; core's block sync saw no change and kept the typed text
 			// while the meta had reverted. Hold idle callbacks to make that
 			// window deterministic.
-			await page.addInitScript( () => {
-				const held = [];
-				const ric = window.requestIdleCallback.bind( window );
-				window.__cabHoldIdle = false;
-				window.__cabReleaseIdle = () => {
-					window.__cabHoldIdle = false;
-					held.splice( 0 ).forEach( ( cb ) => ric( cb ) );
-				};
-				window.requestIdleCallback = ( cb, opts ) =>
-					window.__cabHoldIdle ? held.push( cb ) : ric( cb, opts );
-			} );
+			await holdableIdle( page );
 			const { post } = await postWithArea( wp );
 			const [ area ] = await openWithTemplate( admin, page, post.id );
 			const meta = () =>
@@ -656,6 +679,76 @@ test.describe( 'post editor, template preview', () => {
 			}
 		} );
 	}
+
+	test( 'undo with idle held from typing to a saved empty area empties it', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		// The area shows its own empty value after a save drops the blocks
+		// edit. Typing that the area has not rendered yet is then undone
+		// back to it: the empty tree must reach the block editor as a change.
+		await holdableIdle( page );
+		const { post } = await postWithArea( wp, { meta: {} } );
+		await openWithTemplate( admin, page, post.id );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const innerOf = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => [
+				b.name,
+				b.content,
+			] );
+		const typed = wp.token( 'typed' );
+		const paragraphDom = async () =>
+			editor.canvas.locator(
+				`[data-block="${
+					( await contentAreas( page ) )[ 0 ].inner[ 0 ].clientId
+				}"]`
+			);
+
+		await ( await paragraphDom() ).click();
+		await page.keyboard.type( 'a' );
+		await expect.poll( meta ).toContain( '<p>a</p>' );
+		await page.keyboard.press( 'Backspace' );
+		await expect.poll( meta ).toBe( '' );
+		await savePost( page );
+		// Save drops the blocks edit: the area offers its empty value, and the
+		// block editor shows the default appender rather than a paragraph.
+		await expect.poll( innerOf ).toEqual( [] );
+		// A new undo level that leaves the area alone.
+		await page.evaluate( ( id ) => {
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord( 'postType', 'post', id, {
+					excerpt: 'Undo boundary',
+				} );
+		}, post.id );
+
+		// Saving can re-mint the template's blocks; find the area again.
+		const [ saved ] = await contentAreas( page );
+		// What the default appender does; its markup differs across cores.
+		await page.evaluate(
+			( id ) =>
+				window.wp.data
+					.dispatch( 'core/block-editor' )
+					.insertDefaultBlock( {}, id ),
+			saved.clientId
+		);
+		await expect.poll( innerOf ).toEqual( [ [ 'core/paragraph', '' ] ] );
+		await ( await paragraphDom() ).click();
+		await deferArea( page, saved.clientId );
+		await page.keyboard.type( typed );
+		await expect.poll( meta ).toContain( typed );
+		await page.evaluate( () => window.wp.data.dispatch( 'core' ).undo() );
+		try {
+			await expect.poll( meta ).toBe( '' );
+			await expect.poll( innerOf ).toEqual( [] );
+			await expect( editor.canvas.getByText( typed ) ).toHaveCount( 0 );
+		} finally {
+			await page.evaluate( () => window.__cabReleaseIdle() );
+		}
+	} );
 
 	test( 'an empty area shows the default paragraph', async ( {
 		admin,

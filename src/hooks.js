@@ -463,8 +463,10 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// Undo can give us the very same array we last offered, even after core
 	// has applied new input locally. Its sync effect keys off array identity.
 	// Refresh that identity on a foreign transition, not on own keystrokes.
+	// An empty tree too: the empty array it would reuse can be the very value
+	// the block editor was last offered, before it took input of its own.
 	const blocks = useMemo(
-		() => ( foreign === null || ! tree.length ? tree : [ ...tree ] ),
+		() => ( foreign === null ? tree : [ ...tree ] ),
 		[ foreign, tree ]
 	);
 	if ( tree !== localBlocks ) {

@@ -52,14 +52,17 @@ const group = ( clientId, ...innerBlocks ) => ( {
 	name: 'core/group',
 	innerBlocks,
 } );
+// Like core, an empty tree serializes to the empty string.
 const mockSerialize = ( blocks ) =>
-	JSON.stringify(
-		blocks.map( ( block ) => [
-			block.name,
-			block.attributes?.content,
-			mockSerialize( block.innerBlocks ),
-		] )
-	);
+	blocks.length
+		? JSON.stringify(
+				blocks.map( ( block ) => [
+					block.name,
+					block.attributes?.content,
+					mockSerialize( block.innerBlocks ),
+				] )
+		  )
+		: '';
 const point = ( clientId, offset, attributeKey = 'content' ) => ( {
 	clientId,
 	attributeKey,
@@ -241,6 +244,35 @@ test( 'an area selection on a text edit does not inherit the previous caret', ()
 	resetSelection.mockClear();
 	restore( next, parent );
 	expect( resetSelection ).not.toHaveBeenCalled();
+} );
+
+test( 'undo from pending input to a rendered own empty area offers a new array', () => {
+	const before = [ paragraph( 'p', 'text' ) ];
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: before,
+		selection: range( point( 'p', 4 ) ),
+	};
+	live = before;
+	render();
+	render();
+	// The area is emptied, then saved: save drops the `_blocks` edit.
+	const emptied = range( point( 'area', undefined, undefined ) );
+	controls.onChange( [], { selection: emptied } );
+	live = [];
+	render();
+	record = { ...record, first_blocks: undefined };
+	render();
+	const offered = controls.blocks;
+	expect( offered ).toEqual( [] );
+	// Typing before the deferred render, then undo back to the empty area.
+	controls.onInput( [ paragraph( 'b', 'b' ) ], {
+		selection: range( point( 'b', 1 ) ),
+	} );
+	record = { meta: { first: '' }, selection: emptied };
+	render();
+	expect( controls.blocks ).toEqual( [] );
+	expect( controls.blocks ).not.toBe( offered );
 } );
 
 test( 'a key switch on the same area must not reuse positions even for identical markup', () => {
