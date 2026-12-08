@@ -273,6 +273,26 @@ test( 'acknowledging own typing does not rewind a caret moved since', () => {
 	expect( resetSelection ).not.toHaveBeenCalled();
 } );
 
+test( 'one undo of deferred typing restores the last acknowledged caret', () => {
+	const typedCaret = range( point( 'edited', 6 ) );
+	remember( [ paragraph( 'old' ) ], range( point( 'old', 4 ) ), typedCaret );
+	const before = record;
+	controls.onInput( [ paragraph( 'edited', 'new teBxt' ) ], {
+		selection: range( point( 'edited', 7 ) ),
+	} );
+	// Undo before rendering the pending input. Core can re-mint the visible
+	// paragraph even though the entity restores its previous tree verbatim.
+	record = before;
+	live = [ paragraph( 'restored', 'new text' ) ];
+	render();
+	expect( resetSelection ).toHaveBeenCalledTimes( 1 );
+	expect( resetSelection ).toHaveBeenCalledWith(
+		point( 'restored', 6 ),
+		point( 'restored', 6 ),
+		null
+	);
+} );
+
 test( 'redo back to own typing still restores its caret', () => {
 	const before = [ paragraph( 'p', 'typin' ) ];
 	const caret = range( point( 'p', 5 ) );

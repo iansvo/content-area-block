@@ -690,6 +690,70 @@ test.describe( 'post editor, template preview', () => {
 		} );
 	}
 
+	test( 'typing after one undo of deferred typing uses the acknowledged caret', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		await holdableIdle( page );
+		const inner = wp.token( 'inner' );
+		const { post } = await postWithArea( wp, {
+			meta: { extra_content_area: paragraph( inner ) },
+		} );
+		const [ area ] = await openWithTemplate( admin, page, post.id );
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		const innerOf = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map( ( block ) => [
+				block.name,
+				block.content,
+			] );
+
+		await editor.canvas.getByText( inner, { exact: true } ).click();
+		await page.keyboard.press( 'End' );
+		await page.keyboard.press( 'ArrowLeft' );
+		const prefix = inner.slice( 0, -1 );
+		const suffix = inner.slice( -1 );
+		const baseline = `${ prefix }A${ suffix }`;
+		await page.keyboard.type( 'A' );
+		await expect.poll( meta ).toBe( paragraph( baseline ) );
+		await releaseIdle( page );
+		// Give B its own undo level without changing the area's selection.
+		await page.evaluate( ( id ) => {
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord( 'postType', 'post', id, {
+					excerpt: 'Undo boundary',
+				} );
+		}, post.id );
+		await deferArea( page, area.clientId );
+		try {
+			await page.keyboard.type( 'B' );
+			await expect
+				.poll( meta )
+				.toBe( paragraph( `${ prefix }AB${ suffix }` ) );
+			await page.keyboard.press( 'ControlOrMeta+z' );
+			await expect.poll( meta ).toBe( paragraph( baseline ) );
+			await expect
+				.poll( innerOf )
+				.toEqual( [ [ 'core/paragraph', baseline ] ] );
+
+			// No click or idle release: the caret must already be back after A.
+			await page.keyboard.type( 'X' );
+			const expected = `${ prefix }AX${ suffix }`;
+			await expect.poll( meta ).toBe( paragraph( expected ) );
+			await expect
+				.poll( innerOf )
+				.toEqual( [ [ 'core/paragraph', expected ] ] );
+			await expect(
+				editor.canvas.getByText( expected, { exact: true } )
+			).toBeVisible();
+		} finally {
+			await releaseIdle( page );
+		}
+	} );
+
 	for ( const move of [ 'arrow keys', 'a click' ] ) {
 		test( `typing after moving the caret with ${ move } before the area renders lands at the caret`, async ( {
 			admin,

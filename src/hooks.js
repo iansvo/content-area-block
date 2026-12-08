@@ -491,9 +491,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// the block at the recorded path, attribute and offset instead: same
 	// markup, same paths, same blocks. Runs after the inner block sync has
 	// replaced the tree (it is a child component, so its effects run first).
-	// Only a transition this editor did not make restores anything: the entity
-	// selection changed, and not to the selection of this editor's own last
-	// edit. Acknowledging a keystroke is not a transition. 6.7 reports no caret
+	// Only a foreign selection transition restores anything. Undo can return
+	// to `seen` before the effect observes a pending own edit; that is still
+	// a transition. Acknowledging a keystroke never restores. 6.7 reports no caret
 	// move without an edit, so a render deferred past such a move still sees
 	// the keystroke's selection, and restoring it put the caret back where
 	// typing had left it. A target is restored once; until then, renders retry
@@ -503,7 +503,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			.select( coreStore )
 			.getEditedEntityRecord( 'postType', postType, postId );
 		const selection = live?.selection;
-		if ( selection !== positions.seen ) {
+		if ( selection !== positions.seen || positions.own !== null ) {
 			positions.seen = selection;
 			positions.target = selection === positions.own ? null : selection;
 		}
