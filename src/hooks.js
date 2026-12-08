@@ -213,18 +213,20 @@ function placeOf( blocks, end ) {
  * @param {string} markup
  * @param {Array}  blocks
  * @return {?Object} `{ markup, start, end }`, or null when the selection
- *                   does not start inside `blocks`.
+ *                   is not wholly inside `blocks`.
  */
 function selectionPlace( selection, markup, blocks ) {
 	const start = blocks && placeOf( blocks, selection?.selectionStart );
-	if ( ! start ) {
-		return null;
-	}
-	return {
-		markup,
-		start,
-		end: placeOf( blocks, selection.selectionEnd ) || start,
-	};
+	const end = start && placeOf( blocks, selection.selectionEnd );
+	return start && end ? { markup, start, end } : null;
+}
+
+function sameEndpoint( current, expected ) {
+	return (
+		current?.clientId === expected.clientId &&
+		current.attributeKey === expected.attributeKey &&
+		current.offset === expected.offset
+	);
 }
 
 /**
@@ -349,9 +351,12 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// where they sat in this area: see `selectionPlace`. Undo restores these
 	// objects by reference, so the map lives as long as the undo history and
 	// needs no limit of its own.
-	const places = useRef( new WeakMap() );
-	// The latest place recorded inside this area.
-	const lastPlace = useRef( null );
+	const positions = useMemo(
+		() => ( { places: new WeakMap(), last: null, restored: null } ),
+		// Reset the history when the editor's binding changes.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[ postType, postId, metaKey, areaId ]
+	);
 	// The last tree handed to the block editor and the markup it serializes to.
 	const shown = useRef( { content: null, blocks: null } );
 
@@ -371,8 +376,15 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			} else if ( liveContent === shown.current.content ) {
 				liveTree = shown.current.blocks;
 			}
-			const record = ( selection, tree, treeMarkup ) => {
-				if ( ! selection || places.current.has( selection ) ) {
+			const removedFirst =
+				liveTree?.length === newBlocks.length + 1 &&
+				! pathOf( newBlocks, liveTree[ 0 ].clientId ) &&
+				newBlocks.every(
+					( block, i ) =>
+						block.clientId === liveTree[ i + 1 ].clientId
+				);
+			const record = ( selection, tree, treeMarkup, outgoing ) => {
+				if ( ! selection || positions.places.has( selection ) ) {
 					return;
 				}
 				let place = selectionPlace( selection, treeMarkup, tree );
@@ -383,20 +395,25 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				// the user had a moment before, on this same markup.
 				if (
 					! place &&
+					outgoing &&
+					removedFirst &&
 					selection.selectionStart?.clientId === areaId &&
-					lastPlace.current?.markup === treeMarkup
+					selection.selectionEnd?.clientId === areaId &&
+					positions.last?.markup === treeMarkup &&
+					positions.last.start.path[ 0 ] === 0 &&
+					positions.last.end.path[ 0 ] === 0
 				) {
-					place = lastPlace.current;
+					place = positions.last;
 				}
 				if ( place ) {
-					places.current.set( selection, place );
-					lastPlace.current = place;
+					positions.places.set( selection, place );
+					positions.last = place;
 				}
 			};
-			record( live?.selection, liveTree, liveContent );
-			record( options?.selection, newBlocks, markup );
+			record( live?.selection, liveTree, liveContent, true );
+			record( options?.selection, newBlocks, markup, false );
 		},
-		[ registry, postType, postId, metaKey, areaId ]
+		[ registry, postType, postId, metaKey, areaId, positions ]
 	);
 
 	// Do not memoize this choice: undo may change the live entity between
@@ -465,44 +482,66 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// markup, same paths, same blocks. Runs after the inner block sync has
 	// replaced the tree (it is a child component, so its effects run first),
 	// and only once per restored selection and tree.
-	const restored = useRef( {} );
 	useEffect( () => {
-		const selection = registry
+		const live = registry
 			.select( coreStore )
-			.getEditedEntityRecord( 'postType', postType, postId )?.selection;
-		const place = selection && places.current.get( selection );
+			.getEditedEntityRecord( 'postType', postType, postId );
+		const selection = live?.selection;
+		const place = selection && positions.places.get( selection );
 		if (
+			! areaId ||
 			! place ||
-			place.markup !== content ||
-			( restored.current.selection === selection &&
-				restored.current.blocks === blocks )
+			place.markup !== ( live?.meta?.[ metaKey ] || '' ) ||
+			( positions.restored?.selection === selection &&
+				positions.restored.blocks === blocks )
 		) {
 			return;
 		}
 		const editor = registry.select( blockEditorStore );
+		// Resolve against one snapshot of this area's live subtree. A missing
+		// child must not turn the next lookup into a document-root lookup.
+		const visible = editor.getBlocks( areaId );
 		const resolve = ( { path, name, attributeKey, offset } ) => {
-			let clientId = areaId;
+			let block = { innerBlocks: visible };
 			for ( const index of path ) {
-				clientId = editor.getBlockOrder( clientId )[ index ];
+				block = block.innerBlocks?.[ index ];
+				if ( ! block ) {
+					return null;
+				}
 			}
-			return clientId && editor.getBlockName( clientId ) === name
-				? { clientId, attributeKey, offset }
+			return block.clientId && block.name === name
+				? { clientId: block.clientId, attributeKey, offset }
 				: null;
 		};
 		const start = resolve( place.start );
 		const end = resolve( place.end );
-		if ( ! start || ! end ) {
+		if (
+			! start ||
+			! end ||
+			__unstableSerializeAndClean( visible ) !== place.markup
+		) {
 			return;
 		}
-		restored.current = { selection, blocks };
-		// A cache hit: core's block sync already restored this caret.
-		if ( editor.getSelectionStart().clientId === start.clientId ) {
+		positions.restored = { selection, blocks };
+		if (
+			sameEndpoint( editor.getSelectionStart(), start ) &&
+			sameEndpoint( editor.getSelectionEnd(), end )
+		) {
 			return;
 		}
 		registry
 			.dispatch( blockEditorStore )
 			.resetSelection( start, end, null );
-	}, [ blocks, content, registry, postType, postId, areaId ] );
+	}, [
+		blocks,
+		content,
+		registry,
+		postType,
+		postId,
+		metaKey,
+		areaId,
+		positions,
+	] );
 
 	const { editEntityRecord, __unstableCreateUndoLevel } =
 		useDispatch( coreStore );

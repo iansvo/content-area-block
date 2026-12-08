@@ -19,6 +19,7 @@ Everything runs against real WordPress in Docker through `wp-env`. There is no C
 | `npm run test:e2e` | Playwright suite against one matrix cell (default WordPress 7.2, PHP 8.3) |
 | `npm run test:php` | PHP integration tests inside the same cell (`tests/php/`) |
 | `npm run test:matrix` | Every cell, PHP + E2E; on a fully green run writes the release stamp for `HEAD` |
+| `npm run test:unit` | Selection restoration at the editor-store boundary, including a live tree that has not caught up |
 | `npm run env -- start\|stop\|destroy\|url` | Manage one cell's environment |
 
 Select a cell with `CAB_WP=6.7|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
@@ -48,9 +49,9 @@ Core keeps its `blocks` and `selection` as transient entity edits; saving does n
 
 Content Area keeps a bounded per-editor identity cache, keyed by markup. Undo restores the meta markup independently of that cache. The persisted markup is pinned on load and on each save, and again by the first write after a save, because under load the save's effect can run only after a fast burst of typing has already pushed the saved tree out of the 64-entry input tier. If a paragraph is deleted and recreated with identical markup, the new IDs replace the cached IDs for the original; after more than 500 other pinned values the cache can forget a baseline that WordPress can still undo to. In both cases the area re-parses (or reuses) a tree whose client IDs no longer match the restored selection, so core's block sync has no block to put the caret in.
 
-The area restores the caret by position instead (cache-miss restoration in `src/hooks.js`). Before each edit it records where the edit's outgoing and incoming selections sit: block path, block name, attribute and offset, on the exact markup. Undo restores those selection objects by reference, so the record lives exactly as long as the undo history. When a restored selection was recorded on the markup now shown and the block editor's caret is not already on that block, the area selects the block at the recorded path and offset. Removing the first block selects the area itself before the removal is recorded; that selection inherits the caret recorded a moment before on the same markup. `saved-undo.spec.js` requires the next keystroke to land without a refocus in both cases on every cell.
+The area can restore a recorded selection by position (`src/hooks.js`). It keeps both endpoints (block path, block name, attribute and offset) for selections wholly in the area, scoped to the post, post type and meta key. When undo returns a known selection object, both paths must resolve inside the area's live subtree and that subtree must serialize to the recorded markup. The area only resets a selection if either endpoint differs. For removal of the first block, the outgoing parent selection can inherit the last position in that block on the same markup. `saved-undo.spec.js` requires the next keystroke to land without refocus in both saved-undo scenarios on every matrix cell.
 
-This also gives 6.7 the caret back after undo to a saved baseline, which 6.7's block sync never restores into controlled inner blocks. Two 6.7 limits remain: undoing the very first edit loses the caret, because 6.7 records no selection for a click, and the area's client IDs change after any external update, because 6.7 hands back re-cloned store IDs. The tests pin both.
+On 6.7, undoing the first edit is still an exception: that core version records no selection for the initial click, and the editor test expects the caret not to be restored. Core 6.7 may also re-clone inner block IDs on external updates; the tests check the resulting content without requiring particular IDs there.
 
 ## Git hooks
 

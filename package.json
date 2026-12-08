@@ -19,6 +19,7 @@
 		"start": "wp-scripts start",
 		"test:e2e": "node tests/bin/run.mjs e2e",
 		"test:php": "node tests/bin/run.mjs php",
+		"test:unit": "wp-scripts test-unit-js --runInBand",
 		"test:matrix": "node tests/bin/matrix.mjs",
 		"env": "node tests/bin/env.mjs",
 		"wp-env": "wp-env"
@@ -27,7 +28,9 @@
 		"@playwright/test": "1.65.1",
 		"@wordpress/e2e-test-utils-playwright": "3.3.0",
 		"@wordpress/env": "12.2.0",
-		"@wordpress/scripts": "30.15.0"
+		"@wordpress/scripts": "30.15.0",
+		"react": "18.3.1",
+		"react-dom": "18.3.1"
 	},
 	"files": [
 		"build/",

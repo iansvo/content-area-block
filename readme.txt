@@ -79,7 +79,7 @@ If you're using wp-env to run the plugin...
 * Fixed: on WordPress 6.7 and 6.8, "Allowed Blocks" was ignored and every block could be inserted.
 * Fixed: after saving, the post still showed unsaved changes (WordPress 7.1 and later), and the inner blocks were replaced, moving the cursor.
 * Fixed: changing two Content Areas at the same moment could undo the first change.
-* Fixed: after Undo inside a Content Area the cursor was lost, so typing went nowhere. This includes undo past a save, undo after typing quickly right after a save, and long editing sessions (WordPress 7.1 and later; on 6.7 and 6.8, undo past a save).
+* Fixed: after Undo inside a Content Area the cursor was lost, so typing went nowhere. This includes undo past a save, undo after typing quickly right after a save, and long editing sessions (verified on WordPress 6.7, 7.1 and 7.2 RC3; on 6.7, undo of the first edit still does not restore the cursor).
 * Fixed: password-protected posts no longer expose Content Area meta before the password is entered.
 
 = 1.0.3 =

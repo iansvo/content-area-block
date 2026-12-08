@@ -58,13 +58,15 @@ if ( ! isClean() ) {
 const sha = headSha();
 fs.rmSync( STAMP, { force: true } );
 
-if (
-	spawnSync( 'npm', [ 'run', 'build', '--silent' ], {
-		cwd: ROOT,
-		stdio: 'inherit',
-	} ).status !== 0
-) {
-	process.exit( 1 );
+for ( const script of [ 'test:unit', 'build' ] ) {
+	if (
+		spawnSync( 'npm', [ 'run', script, '--silent' ], {
+			cwd: ROOT,
+			stdio: 'inherit',
+		} ).status !== 0
+	) {
+		process.exit( 1 );
+	}
 }
 
 const only = process.env.CAB_CELLS ? process.env.CAB_CELLS.split( ',' ) : null;
