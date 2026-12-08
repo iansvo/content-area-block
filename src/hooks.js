@@ -14,6 +14,7 @@ import {
 	useMemo,
 	useEffect,
 	useRef,
+	useSyncExternalStore,
 } from '@wordpress/element';
 import {
 	parse,
@@ -246,6 +247,37 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	const postId = contextPostId ?? providerId;
 	const { metaKey } = attributes;
 	const BLOCKS_KEY = `${ metaKey }_blocks`;
+	const registry = useRegistry();
+	// The last blocks this editor wrote, with the markup they serialized to.
+	const written = useRef( { content: null, blocks: null } );
+	// The entity markup whenever this editor did not write it (undo, redo,
+	// another editor), read through a synchronous subscription. The block
+	// list puts a block that is neither selected nor visible into async mode,
+	// and typing selects an inner block, not the area. In async mode useSelect
+	// defers store-driven renders to an idle callback and keeps returning its
+	// last snapshot until then. A typing burst and its undo could both land
+	// before that callback: the snapshot went from the old markup back to the
+	// old markup, so nothing re-rendered, and the block editor kept the typed
+	// blocks while the meta had reverted. A foreign change now renders at
+	// once, and as a dependency below it makes useSelect read fresh values.
+	// The editor's own writes still render in async mode: `written` is set
+	// before each write is dispatched, so typing leaves this value alone, and
+	// a synchronous render per keystroke chained by the block editor's
+	// effects is what trips React's "Maximum update depth exceeded" warning.
+	const foreign = useSyncExternalStore(
+		useCallback(
+			( listener ) => registry.subscribe( listener, coreStore ),
+			[ registry ]
+		),
+		() => {
+			const markup =
+				registry
+					.select( coreStore )
+					.getEditedEntityRecord( 'postType', postType, postId )
+					?.meta?.[ metaKey ] || '';
+			return markup === written.current.content ? null : markup;
+		}
+	);
 	// Select the primitive markup, not the record/meta object: core-data may
 	// retain its reference while merging meta edits, leaving a memoized string
 	// frozen at the pre-edit value even though the entity has changed.
@@ -268,7 +300,9 @@ export function useMetaBlockEditor( { attributes, context } ) {
 					)?.meta?.[ metaKey ] || '',
 			};
 		},
-		[ postType, postId, metaKey, BLOCKS_KEY ]
+		// `foreign` is not read: it renews the selector (see above).
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[ postType, postId, metaKey, BLOCKS_KEY, foreign ]
 	);
 	// The tree this editor wrote last, until the record holds it. A ref, not
 	// state: every write also edits the entity, and that store update alone
@@ -282,9 +316,6 @@ export function useMetaBlockEditor( { attributes, context } ) {
 	// The cache keeps the controlled tree stable across unrelated renders;
 	// selecting the primitive string detects meta edits even when core-data
 	// reuses its record/meta object.
-
-	// The last blocks this editor wrote, with the markup they serialized to.
-	const written = useRef( { content: null, blocks: null } );
 
 	// Save clears `_blocks` from entity edits, but undo can still reach any
 	// previously saved markup. Retain its original block objects and IDs
@@ -312,7 +343,6 @@ export function useMetaBlockEditor( { attributes, context } ) {
 
 	const acknowledged = useRef( new WeakSet() );
 	const dispatched = useRef( new WeakSet() );
-	const registry = useRegistry();
 	// The area's own client ID in the block editor.
 	const { clientId: areaId } = useBlockEditContext();
 	// Selection objects (as stored in the entity's `selection` edit) mapped to
