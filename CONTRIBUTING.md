@@ -29,7 +29,7 @@ Select a cell with `CAB_WP=6.7|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only f
 | `wp67-php74` | 6.7.12 | 7.4 | http://localhost:8961 |
 | `wp67-php83` | 6.7.12 | 8.3 | http://localhost:8962 |
 | `wp71-php83` | 7.1.5 | 8.3 | http://localhost:8963 |
-| `wp72-php83` | 7.2-RC3 (swap to GA when released) | 8.3 | http://localhost:8964 |
+| `wp72-php83` | 7.2 | 8.3 | http://localhost:8964 |
 
 Configs live in `tests/env/<cell>.wp-env.json`. Paths in them resolve from the repository root, which is where the scripts run `wp-env`. Artifacts (results, traces, logs, the stamp) go to `tests/artifacts/`, which is ignored.
 

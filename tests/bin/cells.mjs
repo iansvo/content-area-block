@@ -3,7 +3,7 @@
  *
  * CAB_WP selects core (6.7 | 7.1 | 7.2) and CAB_PHP selects PHP (8.3 by
  * default; 7.4 exists only for 6.7, the declared minimum).
- * "7.2" is 7.2-RC3 until GA; swap the zip URL in tests/env/wp72-php83.wp-env.json.
+ * "7.2" is the 7.2 GA release (was 7.2-RC3 until 2026-12).
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
