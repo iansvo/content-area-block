@@ -2,18 +2,24 @@
  * WordPress dependencies
  */
 import { __, sprintf } from '@wordpress/i18n';
-import { useSelect } from '@wordpress/data';
+import { useSelect, useRegistry } from '@wordpress/data';
 import { store as editorStore } from '@wordpress/editor';
 import { parse, getBlockTypes } from '@wordpress/blocks';
 import {
 	useBlockProps,
 	useInnerBlocksProps,
 	useBlockEditingMode,
+	store as blockEditorStore,
 	Warning,
 	InspectorControls,
 	__experimentalUseBlockPreview as useBlockPreview, // eslint-disable-line @wordpress/no-unsafe-wp-apis
 } from '@wordpress/block-editor';
-import { useCallback, useMemo } from '@wordpress/element';
+import {
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useReducer,
+} from '@wordpress/element';
 import {
 	TextControl,
 	FormTokenField,
@@ -23,6 +29,7 @@ import {
 } from '@wordpress/components';
 import { useEntityProp } from '@wordpress/core-data';
 
+import { DEFAULT_TEMPLATE } from './template';
 import {
 	useNoRecursiveRenders,
 	useCanEditEntity,
@@ -85,7 +92,63 @@ function ReadOnlyContent( {
 	);
 }
 
-function EditableContent( { context = {}, attributes = {} } ) {
+/**
+ * Whether this core applies a block type's own `template` when an inner blocks
+ * area is empty. `undefined` until observed once; then true or false for the
+ * rest of the page load, so only the first empty area ever probes.
+ *
+ * WordPress 7.2 deprecated the `template` prop of useInnerBlocksProps in favour
+ * of a `template` declared in the block type settings, and logs a deprecation
+ * every time the prop is passed. Earlier cores ignore a block type's template,
+ * so there the prop is the only way. No version number is compared and no core
+ * internals are inspected: core is asked to do it, and what it did is observed.
+ *
+ * Core applies a template in a microtask queued from a layout effect of
+ * useInnerBlocksProps. Our probe effect runs after it in the same commit, so
+ * its microtask runs after core's. If an empty area still has no blocks then,
+ * this core does not read the block type's template.
+ */
+let coreAppliesBlockTypeTemplate;
+
+/**
+ * Whether the area must pass the (deprecated on 7.2+) `template` prop itself.
+ *
+ * @param {string}  clientId Block client id.
+ * @param {boolean} isEmpty  Whether the area has no blocks to show.
+ * @return {boolean} True when the prop is needed.
+ */
+function useTemplatePropFallback( clientId, isEmpty ) {
+	const registry = useRegistry();
+	const [ , rerender ] = useReducer( ( n ) => n + 1, 0 );
+
+	useLayoutEffect( () => {
+		if ( coreAppliesBlockTypeTemplate !== undefined || ! isEmpty ) {
+			return;
+		}
+		let cancelled = false;
+		window.queueMicrotask( () => {
+			if ( cancelled || coreAppliesBlockTypeTemplate !== undefined ) {
+				return;
+			}
+			const applied =
+				registry.select( blockEditorStore ).getBlocks( clientId )
+					.length > 0;
+			coreAppliesBlockTypeTemplate = applied;
+			if ( ! applied ) {
+				rerender();
+			}
+		} );
+		return () => {
+			cancelled = true;
+		};
+		// A probe is only ever armed by the mount that first sees an empty area.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [] );
+
+	return coreAppliesBlockTypeTemplate === false;
+}
+
+function EditableContent( { clientId, context = {}, attributes = {} } ) {
 	const {
 		allowedBlocks = [],
 		disallowedBlocks = [],
@@ -125,13 +188,21 @@ function EditableContent( { context = {}, attributes = {} } ) {
 	}, [ blockFilter, allowedBlocks, disallowedBlocks ] );
 
 	const blockProps = useBlockProps();
+	const needsTemplateProp = useTemplatePropFallback(
+		clientId,
+		! blocks?.length
+	);
 	const innerBlocksProps = useInnerBlocksProps( blockProps, {
 		value: blocks,
 		onInput,
 		onChange,
 		allowedBlocks:
 			allowedBlocksList.length > 0 ? allowedBlocksList : undefined,
-		template: ! blocks?.length ? [ [ 'core/paragraph' ] ] : undefined,
+		// Only where core ignores the block type's template (see above).
+		template:
+			needsTemplateProp && ! blocks?.length
+				? DEFAULT_TEMPLATE
+				: undefined,
 	} );
 
 	return <div { ...innerBlocksProps } />;

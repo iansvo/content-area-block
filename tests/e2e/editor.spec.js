@@ -894,6 +894,43 @@ test.describe( 'post editor, template preview', () => {
 			.toEqual( [ [ 'core/paragraph', '' ] ] );
 	} );
 
+	test( 'opening an empty area adds exactly one paragraph and does not dirty the post', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const { post } = await postWithArea( wp, { meta: {} } );
+		await openWithTemplate( admin, page, post.id );
+		const inner = async () =>
+			( await contentAreas( page ) )[ 0 ].inner.map( ( b ) => [
+				b.name,
+				b.content,
+			] );
+		await expect.poll( inner ).toEqual( [ [ 'core/paragraph', '' ] ] );
+		// Let any late template sync land before looking at the post.
+		await page.waitForTimeout( 1000 );
+		expect( await inner() ).toEqual( [ [ 'core/paragraph', '' ] ] );
+		expect(
+			await page.evaluate( () =>
+				window.wp.data.select( 'core/editor' ).isEditedPostDirty()
+			)
+		).toBe( false );
+
+		const typed = wp.token( 'typed' );
+		const [ area ] = await contentAreas( page );
+		await editor.canvas
+			.locator( `[data-block="${ area.inner[ 0 ].clientId }"]` )
+			.click();
+		await page.keyboard.type( typed );
+		await expect
+			.poll( () =>
+				editedMeta( page, post.id, 'post', 'extra_content_area' )
+			)
+			.toContain( typed );
+		expect( await inner() ).toEqual( [ [ 'core/paragraph', typed ] ] );
+	} );
+
 	test( 'two areas changed in the same tick both keep their change', async ( {
 		admin,
 		page,
