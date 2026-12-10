@@ -267,6 +267,7 @@ function RecursionError() {
 }
 
 export default function ContentAreaEdit( {
+	clientId,
 	context,
 	attributes,
 	setAttributes,
@@ -325,6 +326,7 @@ export default function ContentAreaEdit( {
 		<RecursionProvider>
 			{ isValidPostId && postType ? (
 				<Content
+					clientId={ clientId }
 					context={ context }
 					attributes={ attributes }
 					postId={ postId }
@@ -349,6 +351,8 @@ export default function ContentAreaEdit( {
 							label={ __( 'Meta Key', 'content-area-block' ) }
 						/>
 						<SelectControl
+							__next40pxDefaultSize
+							__nextHasNoMarginBottom
 							value={ blockFilter }
 							onChange={ ( newValue ) =>
 								setAttributes( { blockFilter: newValue } )
