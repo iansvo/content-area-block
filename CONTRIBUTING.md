@@ -22,12 +22,13 @@ The PHP integration tests and the Playwright E2E suite run against real WordPres
 | `npm run test:unit` | jsdom/Jest unit tests of the hook with mocked WordPress stores (no Docker): selection restoration, own-input acknowledgement, a live tree that has not caught up, empty-tree identity |
 | `npm run env -- start\|stop\|destroy\|url` | Manage one cell's environment |
 
-Select a cell with `CAB_WP=6.7|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
+Select a cell with `CAB_WP=6.7|7.0|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
 
 | Cell | Core | PHP | URL |
 | --- | --- | --- | --- |
 | `wp67-php74` | 6.7.12 | 7.4 | http://localhost:8961 |
 | `wp67-php83` | 6.7.12 | 8.3 | http://localhost:8962 |
+| `wp70-php83` | 7.0.9 | 8.3 | http://localhost:8965 |
 | `wp71-php83` | 7.1.5 | 8.3 | http://localhost:8963 |
 | `wp72-php83` | 7.2 | 8.3 | http://localhost:8964 |
 

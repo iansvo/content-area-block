@@ -1,7 +1,7 @@
 /**
  * The test matrix. One wp-env config per cell, under tests/env/.
  *
- * CAB_WP selects core (6.7 | 7.1 | 7.2) and CAB_PHP selects PHP (8.3 by
+ * CAB_WP selects core (6.7 | 7.0 | 7.1 | 7.2) and CAB_PHP selects PHP (8.3 by
  * default; 7.4 exists only for 6.7, the declared minimum).
  * "7.2" is the 7.2 GA release (was 7.2-RC3 until 2026-12).
  */
@@ -17,6 +17,7 @@ export const ROOT = path.resolve(
 export const CELLS = {
 	'wp67-php74': { wp: '6.7', php: '7.4' },
 	'wp67-php83': { wp: '6.7', php: '8.3' },
+	'wp70-php83': { wp: '7.0', php: '8.3' },
 	'wp71-php83': { wp: '7.1', php: '8.3' },
 	'wp72-php83': { wp: '7.2', php: '8.3' },
 };

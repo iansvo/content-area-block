@@ -242,7 +242,7 @@ test.describe( 'post editor, template preview', () => {
 		// selection matched no block and typing went into the discarded tree
 		// ("baseline changed again"). The area's own client IDs must survive.
 		//
-		// Core (7.1+) gives controlled inner blocks fresh *store* IDs on every
+		// Core (7.0+) gives controlled inner blocks fresh *store* IDs on every
 		// external change and maps the area's IDs and selection onto them, so
 		// stable IDs are asserted where the area keeps them: in its blocks
 		// edit and in the selection core restores, and the selected store
@@ -307,7 +307,7 @@ test.describe( 'post editor, template preview', () => {
 			offset: baselineText.length,
 		} );
 		// ...and is mapped onto the restored block in the store: by core on
-		// 7.1+, by the area's own restoration on 6.7, whose block sync never
+		// 7.0+, by the area's own restoration on 6.7, whose block sync never
 		// applies a selection to controlled inner blocks.
 		const restored = await firstInner();
 		await expect
@@ -324,7 +324,7 @@ test.describe( 'post editor, template preview', () => {
 		// Core 6.7 hands controlled inner blocks back under the store's
 		// re-cloned IDs, so the area's IDs change with any external update.
 		expect( ( await areaEdit() ).ids ).toEqual(
-			cellWp() < 7.1 ? expect.any( Array ) : typed.ids
+			cellWp() < 7.0 ? expect.any( Array ) : typed.ids
 		);
 	} );
 
@@ -398,7 +398,7 @@ test.describe( 'post editor, template preview', () => {
 			);
 			// Core 6.7 re-clones the IDs it hands back (see above).
 			expect( ( await state() ).ids ).toEqual(
-				cellWp() < 7.1 ? expect.any( Array ) : originalIds
+				cellWp() < 7.0 ? expect.any( Array ) : originalIds
 			);
 		} );
 	}
@@ -471,7 +471,7 @@ test.describe( 'post editor, template preview', () => {
 		expect( ( await inner() ).content ).toBe( `${ text } restored` );
 		// Core 6.7 re-clones the IDs it hands back (see above).
 		expect( ( await state() ).ids ).toEqual(
-			cellWp() < 7.1 ? expect.any( Array ) : originalIds
+			cellWp() < 7.0 ? expect.any( Array ) : originalIds
 		);
 	} );
 
@@ -569,7 +569,7 @@ test.describe( 'post editor, template preview', () => {
 		// Core re-mints controlled inner blocks on every external change, so
 		// the caret survives an undo only when a selection stored with the
 		// edit is restored. Here the undo returns to the state before the
-		// first edit, whose selection came from a click: 7.1+ records it
+		// first edit, whose selection came from a click: 7.0+ records it
 		// (onChangeSelection), 6.7 records no selection until the first edit,
 		// so there is nothing to restore.
 		const { post } = await postWithArea( wp );
@@ -601,7 +601,7 @@ test.describe( 'post editor, template preview', () => {
 		// selection pointed at a deleted block: typing went nowhere and Enter
 		// threw in core's keydown handler.
 		const restoredId = ( await firstInner() ).clientId;
-		if ( cellWp() < 7.1 ) {
+		if ( cellWp() < 7.0 ) {
 			// Core 6.7 recorded no caret for this undo level; not fixable in
 			// the plugin. All setup and guard assertions above still pass.
 			await expect
@@ -1238,7 +1238,8 @@ test.describe( 'post editor, template preview', () => {
 	}
 
 	// Found by this suite: on WP 7.1+ the post stayed dirty after every save
-	// (evidence/dirty-after-save).
+	// (evidence/dirty-after-save). On 7.0, 1.0.3 left it clean but still
+	// replaced the inner blocks on save (checked 2026-12-10).
 	test( 'saving leaves the post clean and the inner blocks in place', async ( {
 		admin,
 		page,
