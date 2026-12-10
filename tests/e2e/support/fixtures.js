@@ -24,6 +24,17 @@ const VALIDATION_PATTERNS = [
 	// that sets state on every render). Seen with fast typing before 1.1.0.
 	/Maximum update depth exceeded/i,
 ];
+
+/**
+ * Core and theme deprecation notices that are not caused by this plugin.
+ * `wp.deprecated` logs "<thing> is deprecated since version X ..." once per
+ * message per page load, so any "deprecated" console message fails the test
+ * unless it matches an entry below. Allowlist by exact subject, never by a
+ * broad pattern, and say whose it is.
+ */
+const DEPRECATION_PATTERN = /deprecated/i;
+const FOREIGN_DEPRECATIONS = [];
+
 const CRASH_TEXT = 'This block has encountered an error';
 const INVALID_TEXT = 'This block contains unexpected or invalid content';
 
@@ -84,6 +95,11 @@ async function guardPage( page ) {
 			problems.push(
 				`block validation (${ message.type() }): ${ text }`
 			);
+		} else if (
+			DEPRECATION_PATTERN.test( text ) &&
+			! FOREIGN_DEPRECATIONS.some( ( re ) => re.test( text ) )
+		) {
+			problems.push( `deprecation (${ message.type() }): ${ text }` );
 		}
 	} );
 
