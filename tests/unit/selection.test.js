@@ -36,6 +36,7 @@ jest.mock(
 	'@wordpress/blocks',
 	() => ( {
 		parse: () => [],
+		getBlockType: () => ( { attributes: { content: {} } } ),
 		__unstableSerializeAndClean: ( blocks ) => mockSerialize( blocks ),
 	} ),
 	{ virtual: true }
@@ -75,6 +76,7 @@ const range = ( selectionStart, selectionEnd = selectionStart ) => ( {
 const outside = paragraph( 'outside' );
 let record, live, current, root, controls;
 const resetSelection = jest.fn();
+const insertDefaultBlock = jest.fn();
 const mockEdit = ( kind, type, id, edits ) => {
 	record = { ...record, ...edits, meta: { ...record.meta, ...edits.meta } };
 };
@@ -102,6 +104,7 @@ const stores = {
 		getBlockOrder: ( id ) =>
 			getBlocks( id ).map( ( block ) => block.clientId ),
 		getBlockName: ( id ) => find( getBlocks(), id )?.name,
+		getBlock: ( id ) => find( getBlocks(), id ),
 		getSelectionStart: () => current.selectionStart,
 		getSelectionEnd: () => current.selectionEnd,
 	},
@@ -109,7 +112,7 @@ const stores = {
 const mockRegistry = {
 	select: ( store ) => stores[ store ],
 	subscribe: () => () => {},
-	dispatch: () => ( { resetSelection } ),
+	dispatch: () => ( { resetSelection, insertDefaultBlock } ),
 };
 function Area( { metaKey } ) {
 	controls = useMetaBlockEditor( {
@@ -161,6 +164,7 @@ beforeEach( () => {
 	window.IS_REACT_ACT_ENVIRONMENT = true;
 	current = range( point( 'elsewhere', 0 ) );
 	resetSelection.mockClear();
+	insertDefaultBlock.mockClear();
 	root = createRoot( document.createElement( 'div' ) );
 } );
 afterEach( () => act( () => root.unmount() ) );
@@ -382,5 +386,63 @@ test( 'a key switch on the same area must not reuse positions even for identical
 	const selection = range( point( 'old', 2 ) );
 	remember( [ paragraph( 'old' ) ], selection );
 	restore( [ paragraph( 'new' ) ], selection, { metaKey: 'second' } );
+	expect( resetSelection ).not.toHaveBeenCalled();
+} );
+
+// Deleting every block (select all twice, then Backspace). Core selects the
+// area itself before the removal reaches onChange.
+function deleteAll( before, selectionBefore ) {
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: before,
+		...( selectionBefore ? { selection: selectionBefore } : {} ),
+	};
+	live = before;
+	render();
+	render();
+	// The block editor already holds the empty tree when it calls onChange.
+	live = [];
+	controls.onChange( [], {
+		selection: range( point( 'area', undefined ) ),
+	} );
+	render();
+}
+
+test( 'deleting every block puts one default paragraph back in the area', () => {
+	deleteAll( [ paragraph( 'a' ), paragraph( 'b' ) ] );
+	expect( record.meta.first ).toBe( '' );
+	expect( insertDefaultBlock ).toHaveBeenCalledTimes( 1 );
+	expect( insertDefaultBlock ).toHaveBeenCalledWith( {}, 'area' );
+} );
+
+test( 'undoing delete-all puts the caret at the start of the first block when the core recorded no selection', () => {
+	const before = [ paragraph( 'a' ), paragraph( 'b' ) ];
+	deleteAll( before );
+	// Undo on a core that stored no selection: the caret is on a block that
+	// is gone.
+	current = range( point( 'gone', 0 ) );
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: undefined,
+	};
+	live = [ paragraph( 'a2' ), paragraph( 'b2' ) ];
+	render();
+	expect( resetSelection ).toHaveBeenCalledWith(
+		point( 'a2', 0 ),
+		point( 'a2', 0 ),
+		null
+	);
+} );
+
+test( 'a caret that is still on a live block is left alone after undoing delete-all', () => {
+	const before = [ paragraph( 'a' ), paragraph( 'b' ) ];
+	deleteAll( before );
+	current = range( point( 'b2', 1 ) );
+	record = {
+		meta: { first: mockSerialize( before ) },
+		first_blocks: undefined,
+	};
+	live = [ paragraph( 'a2' ), paragraph( 'b2' ) ];
+	render();
 	expect( resetSelection ).not.toHaveBeenCalled();
 } );
