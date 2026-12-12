@@ -419,15 +419,13 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			const removedAll = !! liveTree?.length && ! newBlocks.length;
 			// The caret to return to if undo brings every block back: the
 			// last one seen on this markup, or else the start of its first
-			// block. Kept apart from the selections because a core that
-			// records none (6.7 until the first edit) offers undo nothing.
-			let allGone = null;
+			// block. Kept apart from the recorded selections: a core that
+			// records none (6.7 until the first edit) leaves undo nothing.
 			if ( removedAll ) {
-				allGone =
+				positions.afterDelete =
 					positions.last?.markup === liveContent
 						? positions.last
 						: startOfFirst( liveTree, liveContent );
-				positions.afterDelete = allGone;
 			}
 			const record = ( selection, tree, treeMarkup, outgoing ) => {
 				if ( ! selection || positions.places.has( selection ) ) {
@@ -450,18 +448,6 @@ export function useMetaBlockEditor( { attributes, context } ) {
 					positions.last.end.path[ 0 ] === 0
 				) {
 					place = positions.last;
-				}
-				// Removing every block selects this area just the same, and
-				// the caret the user had is no longer known: the last one seen
-				// on this markup, or else the start of its first block.
-				if (
-					! place &&
-					outgoing &&
-					removedAll &&
-					selection.selectionStart?.clientId === areaId &&
-					selection.selectionEnd?.clientId === areaId
-				) {
-					place = allGone;
 				}
 				if ( place ) {
 					positions.places.set( selection, place );
