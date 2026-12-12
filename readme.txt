@@ -81,6 +81,8 @@ If you're using wp-env to run the plugin...
 * Fixed: changing two Content Areas at the same moment could undo the first change.
 * Fixed: after Undo inside a Content Area the cursor was lost, so typing went nowhere. This includes undo past a save, undo after typing quickly right after a save, and long editing sessions (verified on WordPress 6.7, 7.1 and 7.2; on 6.7, undo of the first edit still does not restore the cursor).
 * Fixed: password-protected posts no longer expose Content Area meta before the password is entered.
+* Fixed: deleting every block inside a Content Area silently did nothing on WordPress 7.2 (the whole area vanished from the editor and the change was never saved). The area now empties, can be typed into straight away, and the delete can be undone.
+* Fixed: removed a WordPress 7.2 deprecation warning (the InnerBlocks `template` prop) and a 6.7 SelectControl margin deprecation.
 
 = 1.0.3 =
 * Fixed: in the WordPress 7.0 page editor, blocks inside the Content Area could not be selected or edited (they only appeared in the List View). The meta-backed inner blocks are now kept stable across re-renders, so their client IDs no longer regenerate on every interaction.
