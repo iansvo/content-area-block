@@ -1009,27 +1009,56 @@ test.describe( 'post editor, template preview', () => {
 			.poll( async () => ( await contentAreas( page ) ).length )
 			.toBe( 1 );
 
-		// The area offers either the default paragraph or the appender; the
-		// user's next keystroke lands in the area either way.
+		// Straight away: no click, no wait for a block. The area offers one
+		// empty paragraph with the caret in it, as when an empty area opens.
 		const typed = wp.token( 'typed' );
-		await expect
-			.poll( async () => {
-				const [ area ] = await contentAreas( page );
-				const sel = await selectedBlock( page );
-				return (
-					!! area &&
-					!! sel &&
-					area.inner.some( ( b ) => b.clientId === sel.clientId )
-				);
-			} )
-			.toBe( true );
 		await page.keyboard.type( typed );
-		await expect.poll( ctx.meta ).toContain( typed );
+		await expect
+			.poll( ctx.meta )
+			.toBe(
+				`<!-- wp:paragraph -->\n<p>${ typed }</p>\n<!-- /wp:paragraph -->`
+			);
 		expect( await isDirty( page ) ).toBe( true );
 		await savePost( page );
 		expect(
 			( await rawPost( wp, ctx.post ) ).meta.extra_content_area
 		).toContain( typed );
+	} );
+
+	test( 'deleting every block from List View keeps the area and empties the meta', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const ctx = await twoParagraphArea( { admin, page, editor, wp } );
+		await page
+			.getByRole( 'button', { name: /List View|Document Overview/ } )
+			.first()
+			.click();
+		const rows = page.getByRole( 'treegrid' ).getByRole( 'row' );
+		// Title, Content, Content Area, then (once expanded) its two blocks.
+		await rows
+			.filter( { hasText: 'Content Area' } )
+			.getByRole( 'link' )
+			.click();
+		await page.keyboard.press( 'ArrowRight' );
+		await expect( rows ).toHaveCount( 5 );
+		await rows.nth( 3 ).getByRole( 'link' ).click();
+		await page.keyboard.down( 'Shift' );
+		await rows.nth( 4 ).getByRole( 'link' ).click();
+		await page.keyboard.up( 'Shift' );
+		await page.keyboard.press( 'Delete' );
+
+		await expect.poll( ctx.meta ).toBe( '' );
+		expect( await contentAreas( page ) ).toHaveLength( 1 );
+		expect( await isDirty( page ) ).toBe( true );
+		await savePost( page );
+		expect(
+			( await rawPost( wp, ctx.post ) ).meta.extra_content_area
+		).toBe( '' );
+		await openWithTemplate( admin, page, ctx.post.id );
+		expect( await ctx.meta() ).toBe( '' );
 	} );
 
 	test( 'undo after deleting every block restores the blocks and the caret', async ( {
@@ -1064,7 +1093,7 @@ test.describe( 'post editor, template preview', () => {
 			} )
 			.toBe( true );
 		await page.keyboard.type( 'X' );
-		await expect.poll( ctx.meta ).toContain( 'X' );
+		await expect.poll( ctx.meta ).toContain( `X${ ctx.one }` );
 		await expect.poll( ctx.meta ).toContain( ctx.two );
 	} );
 

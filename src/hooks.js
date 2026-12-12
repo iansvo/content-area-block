@@ -18,6 +18,7 @@ import {
 } from '@wordpress/element';
 import {
 	parse,
+	getBlockType,
 	__unstableSerializeAndClean, // eslint-disable-line @wordpress/no-unsafe-wp-apis
 } from '@wordpress/blocks';
 
@@ -221,6 +222,29 @@ function selectionPlace( selection, markup, blocks ) {
 	return start && end ? { markup, start, end } : null;
 }
 
+/**
+ * The start of the first block of `blocks`, as a position: in its text where
+ * it has any, else the block itself.
+ *
+ * @param {Array}  blocks
+ * @param {string} markup
+ * @return {?Object} `{ markup, start, end }`, or null with no blocks.
+ */
+function startOfFirst( blocks, markup ) {
+	const first = blocks?.[ 0 ];
+	if ( ! first ) {
+		return null;
+	}
+	const hasText = !! getBlockType( first.name )?.attributes?.content;
+	const place = {
+		path: [ 0 ],
+		name: first.name,
+		attributeKey: hasText ? 'content' : undefined,
+		offset: hasText ? 0 : undefined,
+	};
+	return { markup, start: place, end: place };
+}
+
 function sameEndpoint( current, expected ) {
 	return (
 		current?.clientId === expected.clientId &&
@@ -391,6 +415,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 					( block, i ) =>
 						block.clientId === liveTree[ i + 1 ].clientId
 				);
+			const removedAll = !! liveTree?.length && ! newBlocks.length;
 			const record = ( selection, tree, treeMarkup, outgoing ) => {
 				if ( ! selection || positions.places.has( selection ) ) {
 					return;
@@ -412,6 +437,21 @@ export function useMetaBlockEditor( { attributes, context } ) {
 					positions.last.end.path[ 0 ] === 0
 				) {
 					place = positions.last;
+				}
+				// Removing every block selects this area just the same, and
+				// the caret the user had is no longer known: the last one seen
+				// on this markup, or else the start of its first block.
+				if (
+					! place &&
+					outgoing &&
+					removedAll &&
+					selection.selectionStart?.clientId === areaId &&
+					selection.selectionEnd?.clientId === areaId
+				) {
+					place =
+						positions.last?.markup === treeMarkup
+							? positions.last
+							: startOfFirst( tree, treeMarkup );
 				}
 				if ( place ) {
 					positions.places.set( selection, place );
@@ -653,6 +693,21 @@ export function useMetaBlockEditor( { attributes, context } ) {
 				isCached: false,
 			} );
 			dispatched.current.add( newBlocks );
+
+			// The user removed every block (select all twice, then Delete or
+			// Backspace; the toolbar's Remove on the last block). Core then
+			// selects the area itself, which can take no typing, and shows a
+			// bare appender. Return to the state an empty area opens in: one
+			// default paragraph, with the caret in it. That paragraph
+			// serializes to the same empty markup, so it is no further edit.
+			if ( ! newBlocks.length && areaId ) {
+				const editor = registry.select( blockEditorStore );
+				if ( ! editor.getBlockOrder( areaId ).length ) {
+					registry
+						.dispatch( blockEditorStore )
+						.insertDefaultBlock( {}, areaId );
+				}
+			}
 		},
 		[
 			BLOCKS_KEY,
@@ -666,6 +721,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			positions,
 			recordSelections,
 			registry,
+			areaId,
 			__unstableCreateUndoLevel,
 		]
 	);
