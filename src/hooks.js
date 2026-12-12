@@ -384,6 +384,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			seen: undefined,
 			own: null,
 			target: null,
+			afterDelete: null,
 		} ),
 		// Reset the history when the editor's binding changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -416,6 +417,18 @@ export function useMetaBlockEditor( { attributes, context } ) {
 						block.clientId === liveTree[ i + 1 ].clientId
 				);
 			const removedAll = !! liveTree?.length && ! newBlocks.length;
+			// The caret to return to if undo brings every block back: the
+			// last one seen on this markup, or else the start of its first
+			// block. Kept apart from the selections because a core that
+			// records none (6.7 until the first edit) offers undo nothing.
+			let allGone = null;
+			if ( removedAll ) {
+				allGone =
+					positions.last?.markup === liveContent
+						? positions.last
+						: startOfFirst( liveTree, liveContent );
+				positions.afterDelete = allGone;
+			}
 			const record = ( selection, tree, treeMarkup, outgoing ) => {
 				if ( ! selection || positions.places.has( selection ) ) {
 					return;
@@ -448,10 +461,7 @@ export function useMetaBlockEditor( { attributes, context } ) {
 					selection.selectionStart?.clientId === areaId &&
 					selection.selectionEnd?.clientId === areaId
 				) {
-					place =
-						positions.last?.markup === treeMarkup
-							? positions.last
-							: startOfFirst( tree, treeMarkup );
+					place = allGone;
 				}
 				if ( place ) {
 					positions.places.set( selection, place );
@@ -548,9 +558,25 @@ export function useMetaBlockEditor( { attributes, context } ) {
 			positions.target = selection === positions.own ? null : selection;
 		}
 		positions.own = null;
-		const target = positions.target;
-		const place = target && positions.places.get( target );
-		if ( ! place || place.markup !== ( live?.meta?.[ metaKey ] || '' ) ) {
+		const markup = live?.meta?.[ metaKey ] || '';
+		let target = positions.target;
+		let place = target && positions.places.get( target );
+		// Undo to the markup every block was deleted from, with no recorded
+		// selection to restore and the caret on a block that is gone: put it
+		// back where it was (see `afterDelete` in `recordSelections`).
+		if ( ! place && positions.afterDelete?.markup === markup ) {
+			const at = registry.select( blockEditorStore ).getSelectionStart();
+			if (
+				! at?.clientId ||
+				! registry.select( blockEditorStore ).getBlock( at.clientId )
+			) {
+				target = {};
+				place = positions.afterDelete;
+				positions.places.set( target, place );
+				positions.target = target;
+			}
+		}
+		if ( ! place || place.markup !== markup ) {
 			positions.target = null;
 			return;
 		}
