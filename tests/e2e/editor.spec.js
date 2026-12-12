@@ -931,6 +931,143 @@ test.describe( 'post editor, template preview', () => {
 		expect( await inner() ).toEqual( [ [ 'core/paragraph', typed ] ] );
 	} );
 
+	/**
+	 * A page whose area holds two paragraphs, opened in template preview with
+	 * the caret in the first one. Returns what the delete-everything tests use.
+	 */
+	async function twoParagraphArea( { admin, page, editor, wp } ) {
+		const one = wp.token( 'one' );
+		const two = wp.token( 'two' );
+		const stored = [ paragraph( one ), paragraph( two ) ].join( '\n\n' );
+		const { post } = await postWithArea( wp, {
+			meta: { extra_content_area: stored },
+		} );
+		await openWithTemplate( admin, page, post.id );
+		await editor.canvas.getByText( one ).click();
+		const meta = () =>
+			editedMeta( page, post.id, 'post', 'extra_content_area' );
+		return { post, one, two, stored, meta };
+	}
+
+	/** Cmd/Ctrl+A twice selects every block in the area; Backspace deletes. */
+	async function deleteEverything( page ) {
+		await page.keyboard.press( 'ControlOrMeta+a' );
+		await page.keyboard.press( 'ControlOrMeta+a' );
+		await expect
+			.poll( () =>
+				page.evaluate(
+					() =>
+						window.wp.data
+							.select( 'core/block-editor' )
+							.getMultiSelectedBlocks().length
+				)
+			)
+			.toBe( 2 );
+		await page.keyboard.press( 'Backspace' );
+	}
+
+	const isDirty = ( page ) =>
+		page.evaluate( () =>
+			window.wp.data.select( 'core/editor' ).isEditedPostDirty()
+		);
+
+	test( 'deleting every block in the area keeps the area, empties the meta and marks the post dirty', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const ctx = await twoParagraphArea( { admin, page, editor, wp } );
+		await deleteEverything( page );
+
+		await expect.poll( ctx.meta ).toBe( '' );
+		// The area is still there (it was removed from the tree before).
+		const areas = await contentAreas( page );
+		expect( areas ).toHaveLength( 1 );
+		expect( await isDirty( page ) ).toBe( true );
+
+		// Save persists the empty value; a reload shows an empty area, and
+		// the delete is not silently dropped.
+		await savePost( page );
+		const raw = await rawPost( wp, ctx.post );
+		expect( raw.meta.extra_content_area ).toBe( '' );
+		await openWithTemplate( admin, page, ctx.post.id );
+		expect( await ctx.meta() ).toBe( '' );
+		expect( await isDirty( page ) ).toBe( false );
+	} );
+
+	test( 'after deleting every block the user can type straight away', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const ctx = await twoParagraphArea( { admin, page, editor, wp } );
+		await deleteEverything( page );
+		await expect.poll( ctx.meta ).toBe( '' );
+		await expect
+			.poll( async () => ( await contentAreas( page ) ).length )
+			.toBe( 1 );
+
+		// The area offers either the default paragraph or the appender; the
+		// user's next keystroke lands in the area either way.
+		const typed = wp.token( 'typed' );
+		await expect
+			.poll( async () => {
+				const [ area ] = await contentAreas( page );
+				const sel = await selectedBlock( page );
+				return (
+					!! area &&
+					!! sel &&
+					area.inner.some( ( b ) => b.clientId === sel.clientId )
+				);
+			} )
+			.toBe( true );
+		await page.keyboard.type( typed );
+		await expect.poll( ctx.meta ).toContain( typed );
+		expect( await isDirty( page ) ).toBe( true );
+		await savePost( page );
+		expect(
+			( await rawPost( wp, ctx.post ) ).meta.extra_content_area
+		).toContain( typed );
+	} );
+
+	test( 'undo after deleting every block restores the blocks and the caret', async ( {
+		admin,
+		page,
+		editor,
+		wp,
+	} ) => {
+		const ctx = await twoParagraphArea( { admin, page, editor, wp } );
+		await deleteEverything( page );
+		await expect.poll( ctx.meta ).toBe( '' );
+
+		await page.keyboard.press( 'ControlOrMeta+z' );
+		await expect.poll( ctx.meta ).toBe( ctx.stored );
+		await expect
+			.poll( async () =>
+				( await contentAreas( page ) )[ 0 ]?.inner.map(
+					( b ) => b.content
+				)
+			)
+			.toEqual( [ ctx.one, ctx.two ] );
+		await expect( editor.canvas.getByText( ctx.one ) ).toBeVisible();
+		// The caret is in a restored block, so typing edits the meta.
+		await expect
+			.poll( async () => {
+				const [ area ] = await contentAreas( page );
+				const sel = await selectedBlock( page );
+				return (
+					!! sel &&
+					area.inner.some( ( b ) => b.clientId === sel.clientId )
+				);
+			} )
+			.toBe( true );
+		await page.keyboard.type( 'X' );
+		await expect.poll( ctx.meta ).toContain( 'X' );
+		await expect.poll( ctx.meta ).toContain( ctx.two );
+	} );
+
 	test( 'two areas changed in the same tick both keep their change', async ( {
 		admin,
 		page,
