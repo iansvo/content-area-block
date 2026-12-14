@@ -63,11 +63,9 @@ Setup Steps:
 
 1. Navigate to the project folder in your terminal.
 2. Run `npm i` to install dependencies.
-3. Run `npm run build` to performn the initial build.
+3. Run `npm run build` to perform the initial build.
 
-If you're using wp-env to run the plugin...
-1. Run `npm run wp-env start` to start the docker container.
-2. Run `npm run start` to watch for file changes.
+See `CONTRIBUTING.md` in the source repository for the WordPress Studio test setup.
 
 == Changelog ==
 

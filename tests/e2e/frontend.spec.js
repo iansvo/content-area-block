@@ -60,7 +60,7 @@ test.describe( 'recursion', () => {
 		expect( status ).toBe( 200 );
 		expect( html ).not.toMatch( /Fatal error|Allowed memory size/ );
 		expect( count( html, wp.token( 'self' ) ) ).toBe( 1 );
-		// wp-env runs with WP_DEBUG and WP_DEBUG_DISPLAY on.
+		// The test site runs with WP_DEBUG and WP_DEBUG_DISPLAY on.
 		expect( count( html, HALT ) ).toBe( 1 );
 	} );
 

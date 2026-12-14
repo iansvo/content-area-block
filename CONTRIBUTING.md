@@ -6,35 +6,38 @@
 npm install        # also installs the git hooks (prepare → core.hooksPath=.githooks)
                    # and runs `composer install` for PHP lint if composer is available
 npm run build
+npx playwright install chromium
 ```
 
-Requires Node 22.19+ (24 recommended), Docker (for `wp-env`), PHP and Composer (for the pre-commit PHP lint).
+Requires Node 22.19+ (24 recommended), WordPress Studio CLI (`studio` on PATH; tested on 1.24.0), PHP and Composer (for the pre-commit PHP lint).
 
 ## Tests
 
-The PHP integration tests and the Playwright E2E suite run against real WordPress in Docker through `wp-env`, once per matrix cell. The hook unit tests (`tests/unit/`) do not: they run `src/hooks.js` in jsdom under Jest with the WordPress packages mocked, to drive selection and tree-identity edge cases at the editor-store boundary that a browser cannot reach deterministically. `npm run test:matrix` runs them once, before the first cell, and they need no Docker. There is no CI: the git hooks and a release stamp are the gate.
+The PHP integration tests and Playwright E2E suite run against WordPress Studio (SQLite), once per matrix cell. The hook unit tests (`tests/unit/`) run `src/hooks.js` in jsdom under Jest with WordPress packages mocked, to drive selection and tree-identity edge cases that a browser cannot reach deterministically. `npm run test:matrix` runs them once before the first cell. There is no CI: the git hooks and a release stamp are the gate.
 
 | Command | What it does |
 | --- | --- |
-| `npm run test:e2e` | Playwright suite against one matrix cell (default WordPress 7.2, PHP 8.3) |
+| `npm run test:e2e` | Playwright suite against one matrix cell (default WordPress 7.2, PHP 8.2) |
 | `npm run test:php` | PHP integration tests inside the same cell (`tests/php/`) |
 | `npm run test:matrix` | Every cell, PHP + E2E; on a fully green run writes the release stamp for `HEAD` |
-| `npm run test:unit` | jsdom/Jest unit tests of the hook with mocked WordPress stores (no Docker): selection restoration, own-input acknowledgement, a live tree that has not caught up, empty-tree identity |
-| `npm run env -- start\|stop\|destroy\|url` | Manage one cell's environment |
+| `npm run test:unit` | jsdom/Jest hook tests, independent of Studio |
+| `npm run env -- start\|stop\|reset\|destroy\|url` | Manage one disposable Studio site (`start` and `reset` need a build) |
+| `npm run env -- cli core version` | Run WP-CLI inside the selected site via `studio wp` |
 
-Select a cell with `CAB_WP=6.7|7.0|7.1|7.2` and `CAB_PHP=8.3|7.4` (7.4 exists only for 6.7, the declared minimum):
+Select a cell with `CAB_WP=6.7|7.0|7.1|7.2`:
 
-| Cell | Core | PHP | URL |
+| Cell | Core pin | PHP | Site directory |
 | --- | --- | --- | --- |
-| `wp67-php74` | 6.7.12 | 7.4 | http://localhost:8961 |
-| `wp67-php83` | 6.7.12 | 8.3 | http://localhost:8962 |
-| `wp70-php83` | 7.0.9 | 8.3 | http://localhost:8965 |
-| `wp71-php83` | 7.1.5 | 8.3 | http://localhost:8963 |
-| `wp72-php83` | 7.2 | 8.3 | http://localhost:8964 |
+| `wp67` | 6.7.12 | 8.2 | `sites/e2e-wp67` |
+| `wp70` | 7.0.9 | 8.2 | `sites/e2e-wp70` |
+| `wp71` | 7.1.5 | 8.2 | `sites/e2e-wp71` |
+| `wp72` | 7.2 | 8.2 | `sites/e2e-wp72` |
 
-Configs live in `tests/env/<cell>.wp-env.json`. Paths in them resolve from the repository root, which is where the scripts run `wp-env`. Artifacts (results, traces, logs, the stamp) go to `tests/artifacts/`, which is ignored.
+The sites live beside the checkout, outside Git. A checkout and its `.worktrees/*` share the sites: do not run the same cell concurrently from two worktrees. Studio assigns ports; the runner reads the URL from `studio status` and uses Studio auto-login. Each run checks the core pin, disables WordPress updates, and copies in the current build, PHP integration tests and test mu-plugin. Nothing is symlinked into the site. `reset` deletes and recreates the selected test site with a fresh database; `destroy` deletes it without recreating it. Artifacts (results, traces, logs, the stamp) go to the checkout's ignored `tests/artifacts/`.
 
-Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"`. `CAB_NO_START=1` reuses a running cell without restarting it.
+Pass Playwright arguments after `--`, for example `npm run test:e2e -- -g "undo"`. `CAB_NO_START=1` requires an already-running site and still verifies the pin and copies the build. The matrix stops each site after use unless `CAB_KEEP=1`.
+
+PHP 7.4 remains the declared minimum, checked statically by PHPCompatibilityWP (`testVersion=7.4-`) via `npm run lint:php` and on staged PHP in pre-commit. The last PHP 7.4 runtime run was green on WordPress 6.7 at `b1564e3`; Studio tests PHP 8.2 only.
 
 ### Rules for tests
 

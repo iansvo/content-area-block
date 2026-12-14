@@ -1,14 +1,14 @@
 <?php
 /**
- * PHP integration test runner. Runs inside a wp-env cell:
+ * PHP integration test runner. Runs inside a WordPress Studio site:
  *
- *   wp eval-file wp-content/plugins/content-area-block/tests/php/run.php
+ *   studio wp eval-file wp-content/plugins/content-area-block/tests/php/run.php
  *
  * Each tests/php/test-*.php file returns an array of name => callable. A test
  * fails by throwing; anything it creates is removed through cab_cleanup().
  * The last line is machine-readable: "CAB-PHP-RESULT: PASS|FAIL n/m".
  *
- * Kept to PHP 7.4 syntax: the 6.7 cell runs PHP 7.4.
+ * Kept to PHP 7.4 syntax, the plugin's declared minimum.
  *
  * @package IanSvo\ContentAreaBlock
  */

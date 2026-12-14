@@ -21,7 +21,7 @@ and template, and the same front-end HTML (ignoring core's version-specific
 ## Regenerating
 
     git checkout <sha> -- src content-area-block.php && npm run build
-    CAB_CAPTURE_VERSION=<version> CAB_NO_BUILD=1 CAB_WP=<wp> CAB_PHP=8.3 \
+    CAB_CAPTURE_VERSION=<version> CAB_NO_BUILD=1 CAB_WP=<wp> \
       node tests/bin/run.mjs e2e
     git checkout HEAD -- src content-area-block.php && npm run build
 

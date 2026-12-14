@@ -1,57 +1,38 @@
-/**
- * The test matrix. One wp-env config per cell, under tests/env/.
- *
- * CAB_WP selects core (6.7 | 7.0 | 7.1 | 7.2) and CAB_PHP selects PHP (8.3 by
- * default; 7.4 exists only for 6.7, the declared minimum).
- * "7.2" is the 7.2 GA release (was 7.2-RC3 until 2026-12).
- */
+/** One pinned WordPress Studio site per supported core line, all on PHP 8.2. */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
 
 export const ROOT = path.resolve(
 	path.dirname( fileURLToPath( import.meta.url ) ),
 	'../..'
 );
+// Checkouts and this repo's .worktrees/* share the workspace's disposable sites.
+const checkout =
+	path.basename( path.dirname( ROOT ) ) === '.worktrees'
+		? path.resolve( ROOT, '../..' )
+		: ROOT;
+const sites = path.resolve( checkout, '../sites' );
 
 export const CELLS = {
-	'wp67-php74': { wp: '6.7', php: '7.4' },
-	'wp67-php83': { wp: '6.7', php: '8.3' },
-	'wp70-php83': { wp: '7.0', php: '8.3' },
-	'wp71-php83': { wp: '7.1', php: '8.3' },
-	'wp72-php83': { wp: '7.2', php: '8.3' },
+	wp67: { wp: '6.7', version: '6.7.12', php: '8.2' },
+	wp70: { wp: '7.0', version: '7.0.9', php: '8.2' },
+	wp71: { wp: '7.1', version: '7.1.5', php: '8.2' },
+	wp72: { wp: '7.2', version: '7.2', php: '8.2' },
 };
 
-export function cellName( wp = process.env.CAB_WP, php = process.env.CAB_PHP ) {
-	wp = wp || '7.2';
-	php = php || '8.3';
-	const name = `wp${ wp.replace( '.', '' ) }-php${ php.replace( '.', '' ) }`;
-	if ( ! CELLS[ name ] ) {
+export function cellName( wp = process.env.CAB_WP || '7.2' ) {
+	const name = Object.keys( CELLS ).find( ( key ) => CELLS[ key ].wp === wp );
+	if ( ! name ) {
 		throw new Error(
-			`No matrix cell for CAB_WP=${ wp } CAB_PHP=${ php }. Cells: ${ Object.keys(
-				CELLS
-			).join( ', ' ) }`
+			`No matrix cell for CAB_WP=${ wp }. Use 6.7, 7.0, 7.1 or 7.2.`
 		);
 	}
 	return name;
 }
 
 export function cellConfig( name ) {
-	const file = path.join( ROOT, 'tests/env', `${ name }.wp-env.json` );
-	const json = JSON.parse( fs.readFileSync( file, 'utf8' ) );
-	return { file, json, baseURL: `http://localhost:${ json.port }` };
-}
-
-/**
- * The core version a cell is pinned to, from its zip URL
- * (wordpress-6.7.12.zip -> "6.7.12", wordpress-7.2-RC3.zip -> "7.2-RC3").
- */
-export function pinnedCore( name ) {
-	const match = /wordpress-([^/]+)\.zip$/.exec(
-		cellConfig( name ).json.core
-	);
-	if ( ! match ) {
-		throw new Error( `Cannot read the pinned core version for ${ name }` );
+	if ( ! Object.hasOwn( CELLS, name ) ) {
+		throw new Error( `Unknown matrix cell: ${ name }` );
 	}
-	return match[ 1 ];
+	return { ...CELLS[ name ], site: path.join( sites, `e2e-${ name }` ) };
 }

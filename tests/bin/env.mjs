@@ -1,86 +1,206 @@
 #!/usr/bin/env node
-/**
- * wp-env wrapper for one matrix cell (CAB_WP / CAB_PHP).
- *
- *   node tests/bin/env.mjs start     start + configure the cell
- *   node tests/bin/env.mjs stop
- *   node tests/bin/env.mjs destroy
- *   node tests/bin/env.mjs reset     re-download pinned core, fresh database
- *   node tests/bin/env.mjs cli wp option get home
- *   node tests/bin/env.mjs url
- */
+/** Manage one disposable WordPress Studio site (selected by CAB_WP). */
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, cellName, cellConfig, pinnedCore } from './cells.mjs';
+import { pathToFileURL } from 'node:url';
+import { ROOT, cellName, cellConfig } from './cells.mjs';
 
-const WP_ENV = path.join( ROOT, 'node_modules/.bin/wp-env' );
-
-export function wpEnv( name, args, { capture = false } = {} ) {
-	const { file } = cellConfig( name );
-	const res = spawnSync( WP_ENV, [ `--config=${ file }`, ...args ], {
-		cwd: ROOT,
+function studio( args, { cwd = ROOT, capture = false, input } = {} ) {
+	const result = spawnSync( 'studio', args, {
+		cwd,
 		encoding: 'utf8',
-		stdio: capture ? [ 'ignore', 'pipe', 'pipe' ] : 'inherit',
+		input,
+		stdio: capture
+			? [ input ? 'pipe' : 'ignore', 'pipe', 'pipe' ]
+			: 'inherit',
 	} );
-	if ( res.status !== 0 ) {
-		const detail = capture ? `\n${ res.stdout }\n${ res.stderr }` : '';
+	if ( result.error ) {
+		throw result.error;
+	}
+	return result;
+}
+
+function checked( args, options ) {
+	const result = studio( args, options );
+	if ( result.status !== 0 ) {
 		throw new Error(
-			`wp-env ${ args.join( ' ' ) } failed (${ name })${ detail }`
+			`studio ${ args.slice( 0, 2 ).join( ' ' ) } failed (${
+				result.status ?? result.signal
+			})\n${ result.stdout ?? '' }${ result.stderr ?? '' }`
 		);
 	}
-	return capture ? res.stdout : '';
+	return result.stdout;
 }
 
-export function cli( name, args, opts ) {
-	return wpEnv( name, [ 'run', 'cli', '--', ...args ], opts );
+function siteCommand( name, command, args = [] ) {
+	checked( [ command, '--path', cellConfig( name ).site, ...args ] );
 }
 
-/**
- * Refuse a cell whose core is not the pinned version. Fresh wp-env installs
- * auto-update to new majors; on 2026-11-27 both 6.7 cells silently became
- * 7.1.5 mid-run. The updater is now off in every cell config; this catches
- * any cell created before that, or any other drift.
- */
-export function assertCore( name ) {
-	const version = cli( name, [ 'wp', 'core', 'version' ], {
+function status( name ) {
+	const { site } = cellConfig( name );
+	const result = studio( [ 'status', '--path', site, '--format', 'json' ], {
 		capture: true,
-	} ).trim();
-	const pinned = pinnedCore( name );
-	// `wp core version` reports pre-releases with a build suffix
-	// (7.2-RC3-65804), so compare on the pinned prefix.
-	if ( version !== pinned && ! version.startsWith( `${ pinned }-` ) ) {
+	} );
+	if ( result.status !== 0 ) {
+		if (
+			result.stderr.includes(
+				'The specified directory is not added to Studio.'
+			)
+		) {
+			return null;
+		}
 		throw new Error(
-			`${ name } runs WordPress ${ version }, but is pinned to ${ pinned }. ` +
-				`Reset it: CAB_WP=… CAB_PHP=… node tests/bin/env.mjs reset`
+			`Studio status failed (${ site }): ${ result.stderr }`
 		);
 	}
-	return version;
+	return JSON.parse( result.stdout );
 }
 
-export function start( name ) {
-	wpEnv( name, [ 'start' ] );
-	// Idempotent site setup. Kept out of lifecycleScripts because those would
-	// run against the default config, not this cell's.
-	cli( name, [ 'wp', 'theme', 'activate', 'ollie' ], { capture: true } );
-	cli( name, [ 'wp', 'plugin', 'activate', 'content-area-block' ], {
-		capture: true,
+export function cli( name, args, { capture = false, input } = {} ) {
+	return checked( [ 'wp', ...args ], {
+		cwd: cellConfig( name ).site,
+		capture,
+		input,
 	} );
-	cli( name, [ 'wp', 'rewrite', 'structure', '/%postname%/', '--hard' ], {
-		capture: true,
-	} );
-	const version = assertCore( name );
-	const php = cli( name, [ 'php', '-r', 'echo PHP_VERSION;' ], {
-		capture: true,
-	} ).trim();
-	process.stdout.write(
-		`cell ${ name }: WordPress ${ version }, PHP ${ php }, ${
-			cellConfig( name ).baseURL
-		}\n`
+}
+
+const wp = ( name, ...args ) => cli( name, args, { capture: true } ).trim();
+
+function assertRuntime( name, info ) {
+	const { version, php, wp: line } = cellConfig( name );
+	const core = wp( name, 'core', 'version' );
+	if (
+		core !== version ||
+		info.wpVersion !== version ||
+		info.phpVersion !== php
+	) {
+		throw new Error(
+			`${ name } runs WordPress ${ core } (Studio pin ${ info.wpVersion }), PHP ${ info.phpVersion }; ` +
+				`expected WordPress ${ version }, PHP ${ php }. Reset: CAB_WP=${ line } npm run env -- reset`
+		);
+	}
+}
+
+function create( name ) {
+	const { site, version, php } = cellConfig( name );
+	if ( fs.existsSync( site ) && fs.readdirSync( site ).length ) {
+		throw new Error(
+			`Refusing to create Studio site over nonempty ${ site }`
+		);
+	}
+	fs.mkdirSync( path.dirname( site ), { recursive: true } );
+	siteCommand( name, 'create', [
+		'--wp',
+		version,
+		'--php',
+		php,
+		'--skip-browser',
+		'--skip-log-details',
+	] );
+}
+
+function copyPlugin( site ) {
+	const destination = path.join(
+		site,
+		'wp-content/plugins/content-area-block'
 	);
-	return { version, php };
+	const build = path.join( ROOT, 'build' );
+	fs.accessSync( path.join( build, 'index.js' ) );
+	// Replace, rather than overlay, so files from an older build cannot linger.
+	fs.rmSync( destination, { recursive: true, force: true } );
+	fs.mkdirSync( destination, { recursive: true } );
+	for ( const file of [
+		'content-area-block.php',
+		'readme.txt',
+		'build',
+		'tests/php',
+	] ) {
+		fs.cpSync( path.join( ROOT, file ), path.join( destination, file ), {
+			recursive: true,
+			dereference: true,
+		} );
+	}
+
+	const mu = path.join( site, 'wp-content/mu-plugins' );
+	const helper = 'cab-e2e-support.php';
+	fs.mkdirSync( mu, { recursive: true } );
+	fs.rmSync( path.join( mu, helper ), { force: true } );
+	fs.copyFileSync(
+		path.join( ROOT, 'tests/support/mu-plugins', helper ),
+		path.join( mu, helper )
+	);
 }
 
-if ( import.meta.url === `file://${ process.argv[ 1 ] }` ) {
+export function start( name, { reuse = false } = {} ) {
+	const { site } = cellConfig( name );
+	let info = status( name );
+	if ( reuse && ! info?.isOnline ) {
+		throw new Error(
+			`CAB_NO_START requires a running Studio site: ${ site }`
+		);
+	}
+	if ( ! info ) {
+		create( name );
+	} else if ( ! info.isOnline ) {
+		siteCommand( name, 'start' );
+	}
+	info = status( name );
+	assertRuntime( name, info );
+	copyPlugin( site );
+
+	for ( const [ constant, value ] of Object.entries( {
+		WP_DEBUG: 'true',
+		WP_DEBUG_DISPLAY: 'true',
+		SCRIPT_DEBUG: 'true',
+		AUTOMATIC_UPDATER_DISABLED: 'true',
+		WP_AUTO_UPDATE_CORE: 'false',
+	} ) ) {
+		wp( name, 'config', 'set', constant, value, '--raw' );
+	}
+	const ollie = '1.4.9';
+	const installedTheme = wp(
+		name,
+		'theme',
+		'list',
+		'--name=ollie',
+		'--field=version'
+	);
+	if ( installedTheme !== ollie ) {
+		wp(
+			name,
+			'theme',
+			'install',
+			`https://downloads.wordpress.org/theme/ollie.${ ollie }.zip`,
+			'--force'
+		);
+	}
+	wp( name, 'theme', 'activate', 'ollie' );
+	wp( name, 'plugin', 'activate', 'content-area-block' );
+	wp( name, 'rewrite', 'structure', '/%postname%/' );
+
+	const { siteUrl: baseURL, autoLoginUrl } = info;
+	const php = wp( name, 'eval', 'echo PHP_VERSION;' );
+	process.stdout.write(
+		`cell ${ name }: WordPress ${ info.wpVersion }, PHP ${ php }, ${ baseURL }\n`
+	);
+	return { baseURL, autoLoginUrl };
+}
+
+export function stop( name ) {
+	siteCommand( name, 'stop' );
+}
+
+function destroy( name ) {
+	if ( status( name ) ) {
+		siteCommand( name, 'delete', [ '--files' ] );
+	}
+}
+
+if (
+	process.argv[ 1 ] &&
+	import.meta.url === pathToFileURL( process.argv[ 1 ] ).href
+) {
 	const [ cmd, ...rest ] = process.argv.slice( 2 );
 	const name = cellName();
 	switch ( cmd ) {
@@ -88,20 +208,28 @@ if ( import.meta.url === `file://${ process.argv[ 1 ] }` ) {
 			start( name );
 			break;
 		case 'stop':
+			stop( name );
+			break;
 		case 'destroy':
-			wpEnv( name, cmd === 'destroy' ? [ cmd, '--force' ] : [ cmd ] );
+			destroy( name );
 			break;
 		case 'reset':
-			wpEnv( name, [ 'start', '--update' ] );
-			wpEnv( name, [ 'clean', 'all' ] );
+			destroy( name );
 			start( name );
 			break;
 		case 'cli':
 			cli( name, rest );
 			break;
-		case 'url':
-			process.stdout.write( cellConfig( name ).baseURL + '\n' );
+		case 'url': {
+			const info = status( name );
+			if ( ! info ) {
+				throw new Error(
+					`${ name } is not registered in Studio. Run npm run env -- start first.`
+				);
+			}
+			process.stdout.write( info.siteUrl + '\n' );
 			break;
+		}
 		default:
 			process.stderr.write(
 				'usage: env.mjs start|stop|destroy|reset|cli|url\n'

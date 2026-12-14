@@ -8,6 +8,29 @@ module.exports = async function globalSetup( config ) {
 		storageStatePath: storageState,
 		baseURL,
 	} );
+	// RequestUtils normally posts a wp-env password. Studio provisions its
+	// own administrator; authenticate via its local auto-login endpoint.
+	requestUtils.login = async () => {
+		const login = await requestContext.get(
+			process.env.CAB_STUDIO_LOGIN_URL,
+			{
+				failOnStatusCode: true,
+			}
+		);
+		await login.dispose();
+		const response = await requestContext.get(
+			'wp-admin/admin-ajax.php?action=rest-nonce',
+			{ failOnStatusCode: true }
+		);
+		const nonce = await response.text();
+		await response.dispose();
+		if ( ! /^[a-f0-9]{10}$/.test( nonce ) ) {
+			throw new Error(
+				'Studio auto-login did not yield an authenticated REST nonce.'
+			);
+		}
+		return nonce;
+	};
 	await requestUtils.setupRest();
 	await requestUtils.resetPreferences();
 	// Create one template before the workers start. A template is tied to

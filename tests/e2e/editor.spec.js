@@ -29,7 +29,7 @@ async function slashInsert( page, title ) {
 
 /** WordPress major.minor of the cell under test (CAB_CELL, set by run.mjs). */
 function cellWp() {
-	const m = /^wp(\d)(\d+)-/.exec( process.env.CAB_CELL || '' );
+	const m = /^wp(\d)(\d+)$/.exec( process.env.CAB_CELL || '' );
 	if ( ! m ) {
 		throw new Error( `Unknown cell: ${ process.env.CAB_CELL }` );
 	}

@@ -1,9 +1,8 @@
 <?php
 /**
  * Plugin Name: Content Area Block — E2E support (test environments only)
- * Description: Test-only fixtures for the Content Area Block suite. Mapped into
- *              wp-env by tests/env/*.wp-env.json; never shipped (excluded from
- *              the plugin ZIP by .distignore).
+ * Description: Test-only fixtures for the Content Area Block suite, copied
+ *              into the disposable Studio sites. Not included in the plugin ZIP.
  *
  * Everything here is opt-in per post, so a test that does not ask for it sees a
  * stock WordPress install.

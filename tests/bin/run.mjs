@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Run the suite against one matrix cell (CAB_WP / CAB_PHP, default 7.2 / 8.3).
+ * Run the suite against one Studio cell (CAB_WP, default 7.2; PHP 8.2).
  *
  *   node tests/bin/run.mjs e2e [playwright args]
  *   node tests/bin/run.mjs php
@@ -8,32 +8,26 @@
  *
  * Builds first (the plugin loads build/, not src/, so a stale build would be
  * tested instead of the source); CAB_NO_BUILD=1 skips that.
- * Starts (or reuses) the cell's wp-env first; CAB_NO_START=1 skips that.
+ * Starts or reuses Studio and stages a fresh copy of the build and fixtures.
  * Artifacts go to tests/artifacts/<cell>/.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, cellName, cellConfig } from './cells.mjs';
-import { start, cli, assertCore } from './env.mjs';
+import { ROOT, cellName } from './cells.mjs';
+import { start, cli } from './env.mjs';
 
 export function runCell( name, what, extra = [] ) {
-	const { baseURL } = cellConfig( name );
 	const artifacts = path.join( ROOT, 'tests/artifacts', name );
 	fs.mkdirSync( artifacts, { recursive: true } );
-
-	if ( ! process.env.CAB_NO_START ) {
-		start( name );
-	} else {
-		assertCore( name );
-	}
+	const site = start( name, { reuse: Boolean( process.env.CAB_NO_START ) } );
 
 	let ok = true;
 	if ( what === 'php' || what === 'all' ) {
 		ok = runPhp( name, artifacts ) && ok;
 	}
 	if ( what === 'e2e' || what === 'all' ) {
-		ok = runE2e( name, baseURL, artifacts, extra ) && ok;
+		ok = runE2e( name, site, artifacts, extra ) && ok;
 	}
 	return ok;
 }
@@ -46,7 +40,6 @@ function runPhp( name, artifacts ) {
 		out = cli(
 			name,
 			[
-				'wp',
 				'eval-file',
 				'wp-content/plugins/content-area-block/tests/php/run.php',
 			],
@@ -65,7 +58,7 @@ function runPhp( name, artifacts ) {
 	return ok;
 }
 
-function runE2e( name, baseURL, artifacts, extra ) {
+function runE2e( name, { baseURL, autoLoginUrl }, artifacts, extra ) {
 	process.stdout.write( `\n== E2E (${ name }, ${ baseURL }) ==\n` );
 	const res = spawnSync(
 		path.join( ROOT, 'node_modules/.bin/playwright' ),
@@ -77,6 +70,7 @@ function runE2e( name, baseURL, artifacts, extra ) {
 				...process.env,
 				CAB_CELL: name,
 				WP_BASE_URL: baseURL,
+				CAB_STUDIO_LOGIN_URL: autoLoginUrl,
 				STORAGE_STATE_PATH: path.join(
 					artifacts,
 					'storage/admin.json'

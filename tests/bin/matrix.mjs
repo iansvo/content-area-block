@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, CELLS } from './cells.mjs';
 import { runCell } from './run.mjs';
-import { wpEnv } from './env.mjs';
+import { stop } from './env.mjs';
 import { STAMP, HISTORY, headSha, isClean } from './stamp.mjs';
 
 function e2eStats( name ) {
@@ -96,7 +96,7 @@ for ( const name of Object.keys( CELLS ) ) {
 	};
 	allOk = allOk && cellOk;
 	if ( ! process.env.CAB_KEEP ) {
-		wpEnv( name, [ 'stop' ] );
+		stop( name );
 	}
 }
 

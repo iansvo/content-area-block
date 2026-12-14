@@ -180,12 +180,11 @@ function prePush() {
 		process.stderr.write( 'pre-push: build failed; push refused.\n' );
 		return 1;
 	}
-	const name = cellName( '7.2', '8.3' );
+	const name = cellName( '7.2' );
 	const res = sh( 'node', [ 'tests/bin/run.mjs', 'all' ], {
 		env: {
 			...process.env,
 			CAB_WP: '7.2',
-			CAB_PHP: '8.3',
 			CAB_NO_BUILD: '1',
 		},
 	} );
