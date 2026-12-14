@@ -11,6 +11,7 @@
  * (CONTRIBUTING.md); agents and contributors never use it.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, cellName } from './cells.mjs';
@@ -29,6 +30,26 @@ function capture( cmd, args ) {
 	return { ...res, out: ( res.stdout || '' ).trim() };
 }
 
+function vendorLockStamp() {
+	return path.join( ROOT, 'vendor/.cab-composer-lock.sha256' );
+}
+
+function lockHash() {
+	return createHash( 'sha256' )
+		.update( fs.readFileSync( path.join( ROOT, 'composer.lock' ) ) )
+		.digest( 'hex' );
+}
+
+function vendorMatchesLock() {
+	try {
+		return (
+			fs.readFileSync( vendorLockStamp(), 'utf8' ).trim() === lockHash()
+		);
+	} catch {
+		return false;
+	}
+}
+
 function install() {
 	const inGit = capture( 'git', [ 'rev-parse', '--is-inside-work-tree' ] );
 	if ( inGit.status !== 0 || inGit.out !== 'true' ) {
@@ -37,15 +58,20 @@ function install() {
 	}
 	sh( 'git', [ 'config', 'core.hooksPath', '.githooks' ] );
 	process.stdout.write( 'git hooks: core.hooksPath=.githooks\n' );
-	if ( ! fs.existsSync( path.join( ROOT, 'vendor/bin/phpcs' ) ) ) {
-		const composer = capture( 'composer', [ '--version' ] );
-		if ( composer.status === 0 ) {
-			sh( 'composer', [ 'install', '--no-interaction', '--quiet' ] );
-		} else {
-			process.stdout.write(
-				'git hooks: composer not found; PHP lint in pre-commit will refuse until `composer install` runs.\n'
-			);
+	const composer = capture( 'composer', [ '--version' ] );
+	if ( composer.status === 0 ) {
+		const result = sh( 'composer', [
+			'install',
+			'--no-interaction',
+			'--quiet',
+		] );
+		if ( result.status === 0 ) {
+			fs.writeFileSync( vendorLockStamp(), `${ lockHash() }\n` );
 		}
+	} else {
+		process.stdout.write(
+			'git hooks: composer not found; PHP lint in pre-commit will refuse until `composer install` runs.\n'
+		);
 	}
 	return 0;
 }
@@ -108,9 +134,9 @@ function preCommit() {
 			}
 		}
 		const phpcs = path.join( ROOT, 'vendor/bin/phpcs' );
-		if ( ! fs.existsSync( phpcs ) ) {
+		if ( ! fs.existsSync( phpcs ) || ! vendorMatchesLock() ) {
 			process.stderr.write(
-				'pre-commit: vendor/bin/phpcs missing. Run `composer install`.\n'
+				'pre-commit: vendor/ does not match composer.lock. Run `npm install` or `composer install` followed by `npm run prepare`.\n'
 			);
 			return 1;
 		}

@@ -11,7 +11,7 @@
 		"format": "wp-scripts format",
 		"lint:css": "wp-scripts lint-style",
 		"lint:js": "wp-scripts lint-js src tests --ext .js,.mjs",
-		"lint:php": "phpcs",
+		"lint:php": "vendor/bin/phpcs",
 		"packages-update": "wp-scripts packages-update",
 		"plugin-zip": "node tests/bin/plugin-zip.mjs",
 		"preversion": "node tests/bin/release-gate.mjs",
@@ -21,6 +21,7 @@
 		"test:php": "node tests/bin/run.mjs php",
 		"test:unit": "wp-scripts test-unit-js --runInBand",
 		"test:matrix": "node tests/bin/matrix.mjs",
+		"test:opcache": "npm run build --silent && node tests/bin/opcache-probe.mjs",
 		"env": "node tests/bin/env.mjs"
 	},
 	"devDependencies": {

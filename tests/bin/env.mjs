@@ -67,6 +67,62 @@ export function cli( name, args, { capture = false, input } = {} ) {
 
 const wp = ( name, ...args ) => cli( name, args, { capture: true } ).trim();
 
+function lockPath( name ) {
+	return path.join( cellConfig( name ).site, '.cab-e2e.lock' );
+}
+
+function processIsRunning( pid ) {
+	if ( ! Number.isSafeInteger( pid ) || pid <= 0 ) {
+		return false;
+	}
+	try {
+		process.kill( pid, 0 );
+		return true;
+	} catch ( error ) {
+		if ( error.code === 'ESRCH' ) {
+			return false;
+		}
+		throw error;
+	}
+}
+
+/**
+ * Serialize each cell from staging through browser tests. A worktree copies
+ * its plugin into a shared Studio site, so an unlocked second runner could
+ * replace the first runner's plugin while it is testing.
+ */
+export function withCellLock( name, operation ) {
+	const { site } = cellConfig( name );
+	fs.mkdirSync( site, { recursive: true } );
+	const lock = lockPath( name );
+	let acquired = false;
+	for ( let attempt = 0; attempt < 2 && ! acquired; attempt++ ) {
+		try {
+			fs.writeFileSync( lock, `${ process.pid }\n`, { flag: 'wx' } );
+			acquired = true;
+		} catch ( error ) {
+			if ( error.code !== 'EEXIST' ) {
+				throw error;
+			}
+			const pid = Number.parseInt( fs.readFileSync( lock, 'utf8' ), 10 );
+			if ( processIsRunning( pid ) ) {
+				throw new Error(
+					`${ name } is locked by running process ${ pid }: ${ lock }`
+				);
+			}
+			fs.rmSync( lock, { force: true } );
+		}
+	}
+	if ( ! acquired ) {
+		throw new Error( `Could not acquire ${ name } lock: ${ lock }` );
+	}
+	try {
+		return operation();
+	} finally {
+		fs.rmSync( lock, { force: true } );
+	}
+}
+
 function assertRuntime( name, info ) {
 	const { version, php, wp: line } = cellConfig( name );
 	const core = wp( name, 'core', 'version' );
@@ -84,7 +140,10 @@ function assertRuntime( name, info ) {
 
 function create( name ) {
 	const { site, version, php } = cellConfig( name );
-	if ( fs.existsSync( site ) && fs.readdirSync( site ).length ) {
+	if (
+		fs.existsSync( site ) &&
+		fs.readdirSync( site ).some( ( entry ) => entry !== '.cab-e2e.lock' )
+	) {
 		throw new Error(
 			`Refusing to create Studio site over nonempty ${ site }`
 		);
@@ -100,7 +159,7 @@ function create( name ) {
 	] );
 }
 
-function copyPlugin( site ) {
+export function stagePlugin( site, { mutatePluginPhp } = {} ) {
 	const destination = path.join(
 		site,
 		'wp-content/plugins/content-area-block'
@@ -121,6 +180,13 @@ function copyPlugin( site ) {
 			dereference: true,
 		} );
 	}
+	if ( mutatePluginPhp ) {
+		const plugin = path.join( destination, 'content-area-block.php' );
+		fs.writeFileSync(
+			plugin,
+			mutatePluginPhp( fs.readFileSync( plugin, 'utf8' ) )
+		);
+	}
 
 	const mu = path.join( site, 'wp-content/mu-plugins' );
 	const helper = 'cab-e2e-support.php';
@@ -132,9 +198,10 @@ function copyPlugin( site ) {
 	);
 }
 
-export function start( name, { reuse = false } = {} ) {
+export function startUnlocked( name, { reuse = false, mutatePluginPhp } = {} ) {
 	const { site } = cellConfig( name );
 	let info = status( name );
+	const reused = Boolean( info?.isOnline );
 	if ( reuse && ! info?.isOnline ) {
 		throw new Error(
 			`CAB_NO_START requires a running Studio site: ${ site }`
@@ -150,7 +217,7 @@ export function start( name, { reuse = false } = {} ) {
 	}
 	info = status( name );
 	assertRuntime( name, info );
-	copyPlugin( site );
+	stagePlugin( site, { mutatePluginPhp } );
 
 	for ( const [ constant, value ] of Object.entries( {
 		WP_DEBUG: 'true',
@@ -187,7 +254,11 @@ export function start( name, { reuse = false } = {} ) {
 	process.stdout.write(
 		`cell ${ name }: WordPress ${ info.wpVersion }, PHP ${ php }, ${ baseURL }\n`
 	);
-	return { baseURL, autoLoginUrl };
+	return { baseURL, autoLoginUrl, reused };
+}
+
+export function start( name, options = {} ) {
+	return withCellLock( name, () => startUnlocked( name, options ) );
 }
 
 export function stop( name ) {

@@ -15,21 +15,25 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, cellName } from './cells.mjs';
-import { start, cli } from './env.mjs';
+import { startUnlocked, cli, withCellLock } from './env.mjs';
 
 export function runCell( name, what, extra = [] ) {
-	const artifacts = path.join( ROOT, 'tests/artifacts', name );
-	fs.mkdirSync( artifacts, { recursive: true } );
-	const site = start( name, { reuse: Boolean( process.env.CAB_NO_START ) } );
+	return withCellLock( name, () => {
+		const artifacts = path.join( ROOT, 'tests/artifacts', name );
+		fs.mkdirSync( artifacts, { recursive: true } );
+		const site = startUnlocked( name, {
+			reuse: Boolean( process.env.CAB_NO_START ),
+		} );
 
-	let ok = true;
-	if ( what === 'php' || what === 'all' ) {
-		ok = runPhp( name, artifacts ) && ok;
-	}
-	if ( what === 'e2e' || what === 'all' ) {
-		ok = runE2e( name, site, artifacts, extra ) && ok;
-	}
-	return ok;
+		let ok = true;
+		if ( what === 'php' || what === 'all' ) {
+			ok = runPhp( name, artifacts ) && ok;
+		}
+		if ( what === 'e2e' || what === 'all' ) {
+			ok = runE2e( name, site, artifacts, extra ) && ok;
+		}
+		return ok;
+	} );
 }
 
 function runPhp( name, artifacts ) {
@@ -58,7 +62,7 @@ function runPhp( name, artifacts ) {
 	return ok;
 }
 
-function runE2e( name, { baseURL, autoLoginUrl }, artifacts, extra ) {
+export function runE2e( name, { baseURL, autoLoginUrl }, artifacts, extra ) {
 	process.stdout.write( `\n== E2E (${ name }, ${ baseURL }) ==\n` );
 	const res = spawnSync(
 		path.join( ROOT, 'node_modules/.bin/playwright' ),
