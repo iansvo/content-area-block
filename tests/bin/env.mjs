@@ -143,7 +143,10 @@ export function start( name, { reuse = false } = {} ) {
 	if ( ! info ) {
 		create( name );
 	} else if ( ! info.isOnline ) {
-		siteCommand( name, 'start' );
+		siteCommand( name, 'start', [
+			'--skip-browser',
+			'--skip-log-details',
+		] );
 	}
 	info = status( name );
 	assertRuntime( name, info );
