@@ -14,7 +14,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, CELLS } from './cells.mjs';
 import { runCell } from './run.mjs';
-import { stop } from './env.mjs';
 import { STAMP, HISTORY, headSha, isClean } from './stamp.mjs';
 
 function e2eStats( name ) {
@@ -77,7 +76,9 @@ for ( const name of Object.keys( CELLS ) ) {
 		continue;
 	}
 	const started = Date.now();
-	const ok = runCell( name, 'all' );
+	const ok = runCell( name, 'all', [], {
+		stopWhenDone: ! process.env.CAB_KEEP,
+	} );
 	const e2e = e2eStats( name );
 	const php = phpResult( name );
 	const cellOk =
@@ -95,9 +96,6 @@ for ( const name of Object.keys( CELLS ) ) {
 		seconds: Math.round( ( Date.now() - started ) / 1000 ),
 	};
 	allOk = allOk && cellOk;
-	if ( ! process.env.CAB_KEEP ) {
-		stop( name );
-	}
 }
 
 const complete =

@@ -7,7 +7,9 @@ const path = require( 'node:path' );
 const { defineConfig } = require( '@playwright/test' );
 
 const cell = process.env.CAB_CELL || 'adhoc';
-const artifacts = path.resolve( __dirname, '../artifacts', cell );
+const artifacts =
+	process.env.CAB_ARTIFACTS ||
+	path.resolve( __dirname, '../artifacts', cell );
 
 module.exports = defineConfig( {
 	testDir: __dirname,

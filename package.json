@@ -21,6 +21,7 @@
 		"test:php": "node tests/bin/run.mjs php",
 		"test:unit": "wp-scripts test-unit-js --runInBand",
 		"test:matrix": "node tests/bin/matrix.mjs",
+		"test:lock-race": "node tests/bin/lock-race.mjs",
 		"test:opcache": "npm run build --silent && node tests/bin/opcache-probe.mjs",
 		"env": "node tests/bin/env.mjs"
 	},

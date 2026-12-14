@@ -91,35 +91,79 @@ function processIsRunning( pid ) {
  * its plugin into a shared Studio site, so an unlocked second runner could
  * replace the first runner's plugin while it is testing.
  */
+function writeLockCandidate( lock ) {
+	const candidate = `${ lock }.${ process.pid }.${ crypto.randomUUID() }`;
+	fs.writeFileSync( candidate, `${ process.pid }\n`, { flag: 'wx' } );
+	return candidate;
+}
+
+/** Acquire a PID-bearing lock without ever exposing an empty lock file. */
+export function withLockPath( lock, operation ) {
+	const candidate = writeLockCandidate( lock );
+	const reclaim = `${ lock }.reclaim`;
+	let acquired = false;
+	let reclaimAcquired = false;
+	let stale;
+	try {
+		for ( let attempt = 0; attempt < 2 && ! acquired; attempt++ ) {
+			try {
+				// link() is atomic: the PID is already in candidate when lock appears.
+				fs.linkSync( candidate, lock );
+				acquired = true;
+			} catch ( error ) {
+				if ( error.code !== 'EEXIST' ) {
+					throw error;
+				}
+				const contents = fs.readFileSync( lock, 'utf8' );
+				const pid = Number.parseInt( contents, 10 );
+				if ( processIsRunning( pid ) ) {
+					throw new Error(
+						`locked by running process ${ pid }: ${ lock }`
+					);
+				}
+				fs.writeFileSync( reclaim, contents, { flag: 'wx' } );
+				reclaimAcquired = true;
+				if ( fs.readFileSync( lock, 'utf8' ) !== contents ) {
+					fs.rmSync( reclaim, { force: true } );
+					reclaimAcquired = false;
+					continue;
+				}
+				stale = `${ lock }.stale.${
+					process.pid
+				}.${ crypto.randomUUID() }`;
+				fs.renameSync( lock, stale );
+				fs.rmSync( reclaim, { force: true } );
+				reclaimAcquired = false;
+			}
+		}
+		if ( ! acquired ) {
+			throw new Error( `Could not acquire lock: ${ lock }` );
+		}
+		return operation();
+	} finally {
+		if ( acquired ) {
+			fs.rmSync( lock, { force: true } );
+		}
+		fs.rmSync( candidate, { force: true } );
+		if ( reclaimAcquired ) {
+			fs.rmSync( reclaim, { force: true } );
+		}
+		if ( stale ) {
+			fs.rmSync( stale, { force: true } );
+		}
+	}
+}
+
 export function withCellLock( name, operation ) {
 	const { site } = cellConfig( name );
 	fs.mkdirSync( site, { recursive: true } );
-	const lock = lockPath( name );
-	let acquired = false;
-	for ( let attempt = 0; attempt < 2 && ! acquired; attempt++ ) {
-		try {
-			fs.writeFileSync( lock, `${ process.pid }\n`, { flag: 'wx' } );
-			acquired = true;
-		} catch ( error ) {
-			if ( error.code !== 'EEXIST' ) {
-				throw error;
-			}
-			const pid = Number.parseInt( fs.readFileSync( lock, 'utf8' ), 10 );
-			if ( processIsRunning( pid ) ) {
-				throw new Error(
-					`${ name } is locked by running process ${ pid }: ${ lock }`
-				);
-			}
-			fs.rmSync( lock, { force: true } );
-		}
-	}
-	if ( ! acquired ) {
-		throw new Error( `Could not acquire ${ name } lock: ${ lock }` );
-	}
 	try {
-		return operation();
-	} finally {
-		fs.rmSync( lock, { force: true } );
+		return withLockPath( lockPath( name ), operation );
+	} catch ( error ) {
+		if ( error.message.startsWith( 'locked by running process' ) ) {
+			throw new Error( `${ name } is ${ error.message }` );
+		}
+		throw error;
 	}
 }
 
@@ -198,6 +242,22 @@ export function stagePlugin( site, { mutatePluginPhp } = {} ) {
 	);
 }
 
+function serverPid( baseURL ) {
+	const port = new URL( baseURL ).port;
+	const result = spawnSync(
+		'lsof',
+		[ '-nP', '-t', `-iTCP:${ port }`, '-sTCP:LISTEN' ],
+		{ encoding: 'utf8' }
+	);
+	const pids = result.stdout.trim().split( /\s+/ ).filter( Boolean );
+	if ( result.status !== 0 || pids.length !== 1 ) {
+		throw new Error(
+			`Could not identify the one server PID for ${ baseURL }`
+		);
+	}
+	return Number.parseInt( pids[ 0 ], 10 );
+}
+
 export function startUnlocked( name, { reuse = false, mutatePluginPhp } = {} ) {
 	const { site } = cellConfig( name );
 	let info = status( name );
@@ -254,7 +314,7 @@ export function startUnlocked( name, { reuse = false, mutatePluginPhp } = {} ) {
 	process.stdout.write(
 		`cell ${ name }: WordPress ${ info.wpVersion }, PHP ${ php }, ${ baseURL }\n`
 	);
-	return { baseURL, autoLoginUrl, reused };
+	return { baseURL, autoLoginUrl, reused, serverPid: serverPid( baseURL ) };
 }
 
 export function start( name, options = {} ) {

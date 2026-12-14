@@ -26,6 +26,21 @@ async function visit( playwright, baseURL, url ) {
 	}
 }
 
+test( 'OPcache probe: HTTP rendering exposes content-area text', async ( {
+	wp,
+	playwright,
+	baseURL,
+} ) => {
+	const marker = wp.token( 'opcache-render' );
+	const post = await singular( wp, {
+		meta: { extra_content_area: paragraph( marker ) },
+	} );
+	const { status, html } = await visit( playwright, baseURL, post.link );
+
+	expect( status ).toBe( 200 );
+	expect( html ).toContain( marker );
+} );
+
 async function singular( wp, { meta, areas, content } ) {
 	const template = await wp.template(
 		[
