@@ -13,6 +13,9 @@ const checkout =
 		: ROOT;
 const sites = path.resolve( checkout, '../sites' );
 
+// Lock files live beside, never inside, a site: create() needs an empty dir.
+export const LOCKS = path.join( sites, '.locks' );
+
 export const CELLS = {
 	wp67: { wp: '6.7', version: '6.7.12', php: '8.2' },
 	wp70: { wp: '7.0', version: '7.0.9', php: '8.2' },

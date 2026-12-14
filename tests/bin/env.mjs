@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ROOT, cellName, cellConfig } from './cells.mjs';
+import { ROOT, LOCKS, cellName, cellConfig } from './cells.mjs';
 
 function studio( args, { cwd = ROOT, capture = false, input } = {} ) {
 	const result = spawnSync( 'studio', args, {
@@ -68,7 +68,8 @@ export function cli( name, args, { capture = false, input } = {} ) {
 const wp = ( name, ...args ) => cli( name, args, { capture: true } ).trim();
 
 function lockPath( name ) {
-	return path.join( cellConfig( name ).site, '.cab-e2e.lock' );
+	cellConfig( name );
+	return path.join( LOCKS, `e2e-${ name }.lock` );
 }
 
 function processIsRunning( pid ) {
@@ -155,8 +156,7 @@ export function withLockPath( lock, operation ) {
 }
 
 export function withCellLock( name, operation ) {
-	const { site } = cellConfig( name );
-	fs.mkdirSync( site, { recursive: true } );
+	fs.mkdirSync( LOCKS, { recursive: true } );
 	try {
 		return withLockPath( lockPath( name ), operation );
 	} catch ( error ) {
@@ -184,10 +184,7 @@ function assertRuntime( name, info ) {
 
 function create( name ) {
 	const { site, version, php } = cellConfig( name );
-	if (
-		fs.existsSync( site ) &&
-		fs.readdirSync( site ).some( ( entry ) => entry !== '.cab-e2e.lock' )
-	) {
+	if ( fs.existsSync( site ) && fs.readdirSync( site ).length > 0 ) {
 		throw new Error(
 			`Refusing to create Studio site over nonempty ${ site }`
 		);
